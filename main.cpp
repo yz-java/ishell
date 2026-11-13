@@ -4,10 +4,10 @@
 
 int main(int argc, char *argv[]) {
   //  qputenv("QT_IM_MODULE", QByteArray("qtvirtualkeyboard"));
-#ifdef Q_OS_LINUX
-  qputenv("QTWEBENGINE_CHROMIUM_FLAGS", "--no-sandbox");
-#endif
   QApplication a(argc, argv);
+  // 统一 QSettings 的存储位置（终端设置、文件管理传输方式等）。
+  QCoreApplication::setOrganizationName(QStringLiteral("ishell"));
+  QCoreApplication::setApplicationName(QStringLiteral("ishell"));
   setbuf(stdout, NULL);
   MainWindow w;
   w.show();

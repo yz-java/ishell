@@ -1,183 +1,520 @@
 #include "vncviewerwidget.h"
 
-#ifdef Q_OS_LINUX
-#include <GLES2/gl2.h>
-#include <GLES2/gl2ext.h>
-#endif
-
-#include <QHBoxLayout>
+#include <QByteArray>
+#include <QClipboard>
+#include <QDebug>
+#include <QGuiApplication>
+#include <QKeyEvent>
+#include <QMessageBox>
 #include <QMouseEvent>
-#include <QOpenGLFunctions>
-#include <QOpenGLWidget>
-#include <QPainter>
+#include <QOpenGLContext>
 #include <QWheelEvent>
 
-static GLfloat vertices[] = {
-    -1.0f, 1.0f,  0.0f, // Top-left
-    -1.0f, -1.0f, 0.0f, // Bottom-left
-    1.0f,  1.0f,  0.0f, // Top-right
-    1.0f,  -1.0f, 0.0f  // Bottom-right
+#include <rfb/keysym.h>
+
+#include <cmath>
+#include <cstring>
+
+#include "vncclient.h"
+
+namespace {
+
+// Interleaved (x, y, u, v) for a triangle strip covering the whole viewport.
+const GLfloat kQuad[] = {
+    -1.0f, 1.0f,  0.0f, 0.0f,  // top-left
+    -1.0f, -1.0f, 0.0f, 1.0f,  // bottom-left
+    1.0f,  1.0f,  1.0f, 0.0f,  // top-right
+    1.0f,  -1.0f, 1.0f, 1.0f,  // bottom-right
 };
 
-static GLfloat texCoords[] = {
-    0.0f, 0.0f, // Bottom-left
-    0.0f, 1.0f, // Top-left
-    1.0f, 0.0f, // Bottom-right
-    1.0f, 1.0f  // Top-right
-};
+GLuint attributePosition(QOpenGLShaderProgram &program) {
+  return GLuint(program.attributeLocation("position"));
+}
+
+}  // namespace
+
+#ifndef GL_UNPACK_ROW_LENGTH
+#define GL_UNPACK_ROW_LENGTH 0x0CF5
+#endif
 
 VncViewerWidget::VncViewerWidget(QWidget *parent, ConnectInfo info)
-    : QOpenGLWidget(parent) {
-  this->info = info;
+    : QOpenGLWidget(parent), info_(std::move(info)) {
   setMouseTracking(true);
   setFocusPolicy(Qt::StrongFocus);
-  client = new VncClient(info.hostName, info.vncPort, info.vncPassword);
-  client->start();
-  connect(client, &VncClient::screenSizeEvent, this, [=](int w, int h) {
-    this->width = w;
-    this->height = h;
-    this->frameBuffer = new uint8_t[w * h * 4];
-    setFixedSize(w, h);
-  });
-  connect(client, &VncClient::updateImageEvent, this,
-          [=](QImage img, int x, int y, int w, int h) {
-            memcpy(this->frameBuffer, img.bits(),
-                   this->width * this->height * 4);
-            repaint(x, y, w, h);
-          });
-  connect(client, &VncClient::frameUpdateEvent, this,
-          [=](uint8_t *framebuffer, int x, int y, int w, int h) {
-            memcpy(this->frameBuffer, framebuffer,
-                   this->width * this->height * 4);
-            repaint(x, y, w, h);
-          });
+
+  client_ = new VncClient(info_.hostName, info_.vncPort, info_.vncPassword, this);
+  connect(client_, &VncClient::screenSizeChanged, this,
+          &VncViewerWidget::onScreenSizeChanged);
+  connect(client_, &VncClient::frameRegionUpdated, this,
+          &VncViewerWidget::onFrameRegion);
+  connect(client_, &VncClient::connectionFailed, this,
+          &VncViewerWidget::onConnectionFailed);
+  connect(client_, &VncClient::clipboardTextReceived, this,
+          [](const QString &text) { QGuiApplication::clipboard()->setText(text); });
+  client_->startSession();
+}
+
+VncViewerWidget::~VncViewerWidget() {
+  if (client_) {
+    client_->stop();
+  }
+  if (texture_ != 0 && context()) {
+    makeCurrent();
+    glDeleteTextures(1, &texture_);
+    texture_ = 0;
+    doneCurrent();
+  }
 }
 
 void VncViewerWidget::initializeGL() {
-  QString glType;
-  QString glVersion;
-  QString glProfile;
+  initializeOpenGLFunctions();
 
-  // 获取版本信息
-  glType = (context()->isOpenGLES()) ? "OpenGL ES" : "OpenGL";
-  glVersion = reinterpret_cast<const char *>(glGetString(GL_VERSION));
+  if (!program_.addShaderFromSourceFile(QOpenGLShader::Vertex, ":/vshader.glsl")) {
+    qWarning() << "VNC vertex shader:" << program_.log();
+  }
+  if (!program_.addShaderFromSourceFile(QOpenGLShader::Fragment,
+                                        ":/fshader.glsl")) {
+    qWarning() << "VNC fragment shader:" << program_.log();
+  }
+  if (!program_.link()) {
+    qWarning() << "VNC shader link:" << program_.log();
+  }
 
-  printf("type is %s\n", glType.toStdString().data());
+  vertexBuffer_.create();
+  vertexBuffer_.bind();
+  vertexBuffer_.allocate(kQuad, sizeof(kQuad));
+  vertexBuffer_.release();
 
-  printf("version is %s\n", glVersion.toStdString().data());
-
-  // program加载shader（顶点和片元）脚本
-
-  // 顶点shader
-  program.addShaderFromSourceFile(QGLShader::Vertex, ":/vshader.glsl");
-
-  // 片元（像素）
-  program.addShaderFromSourceFile(QGLShader::Fragment, ":/fshader.glsl");
-
-  // 编译shader
-  program.link();
-
-  program.bind();
-
-  int position = program.attributeLocation("position");
-  int textureIndex = program.attributeLocation("textureIndex");
-  // 顶点
-  glVertexAttribPointer(position, 3, GL_FLOAT, 0, 0, vertices);
-  glEnableVertexAttribArray(position);
-
-  //纹理坐标
-  glVertexAttribPointer(textureIndex, 2, GL_FLOAT, 0, 0, texCoords);
-  glEnableVertexAttribArray(textureIndex);
-
-  //创建纹理
-  glGenTextures(1, &texture);
-  glBindTexture(GL_TEXTURE_2D, texture);
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+  glGenTextures(1, &texture_);
+  glBindTexture(GL_TEXTURE_2D, texture_);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+  glBindTexture(GL_TEXTURE_2D, 0);
+}
+
+void VncViewerWidget::ensureTexture() {
+  const QSize size = client_ ? client_->framebufferSize() : QSize();
+  if (size.isEmpty()) {
+    return;
+  }
+  if (size.width() == textureWidth_ && size.height() == textureHeight_) {
+    return;
+  }
+
+  textureWidth_ = size.width();
+  textureHeight_ = size.height();
+  remoteSize_ = size;
+
+  glBindTexture(GL_TEXTURE_2D, texture_);
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+  // Pixels arrive as 32bpp R,G,B,0 which matches GL_RGBA byte order.
+  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, textureWidth_, textureHeight_, 0,
+               GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+
+  pendingRegions_.clear();
+  pendingRegions_.append(QRect(0, 0, textureWidth_, textureHeight_));
+}
+
+void VncViewerWidget::uploadPendingRegions() {
+  if (!client_ || pendingRegions_.isEmpty() || textureWidth_ == 0) {
+    return;
+  }
+  const QVector<QRect> regions = pendingRegions_;
+  pendingRegions_.clear();
+
+  QOpenGLContext *glContext = context();
+  const bool hasRowLength =
+      glContext && (!glContext->isOpenGLES() ||
+                    glContext->format().majorVersion() >= 3);
+
+  glBindTexture(GL_TEXTURE_2D, texture_);
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+
+  client_->withFramebuffer([&](const uint8_t *data, int width, int height) {
+    if (!data || width != textureWidth_ || height != textureHeight_) {
+      return;
+    }
+    if (hasRowLength) {
+      glPixelStorei(GL_UNPACK_ROW_LENGTH, width);
+    }
+    for (const QRect &region : regions) {
+      const QRect rect = region.intersected(QRect(0, 0, width, height));
+      if (rect.isEmpty()) {
+        continue;
+      }
+      const uint8_t *source =
+          data + size_t(rect.y()) * size_t(width) * 4 + size_t(rect.x()) * 4;
+      if (hasRowLength) {
+        glTexSubImage2D(GL_TEXTURE_2D, 0, rect.x(), rect.y(), rect.width(),
+                        rect.height(), GL_RGBA, GL_UNSIGNED_BYTE, source);
+      } else {
+        // GLES2 has no GL_UNPACK_ROW_LENGTH: repack the region first.
+        QByteArray scratch;
+        scratch.resize(rect.width() * rect.height() * 4);
+        const size_t rowBytes = size_t(rect.width()) * 4;
+        for (int row = 0; row < rect.height(); ++row) {
+          std::memcpy(scratch.data() + size_t(row) * rowBytes,
+                      source + size_t(row) * size_t(width) * 4, rowBytes);
+        }
+        glTexSubImage2D(GL_TEXTURE_2D, 0, rect.x(), rect.y(), rect.width(),
+                        rect.height(), GL_RGBA, GL_UNSIGNED_BYTE,
+                        scratch.constData());
+      }
+    }
+    if (hasRowLength) {
+      glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+    }
+  });
+}
+
+QRect VncViewerWidget::remoteRect() const {
+  if (remoteSize_.isEmpty()) {
+    return rect();
+  }
+  const qreal scale = qMin(qreal(width()) / remoteSize_.width(),
+                           qreal(height()) / remoteSize_.height());
+  const int scaledWidth = qRound(remoteSize_.width() * scale);
+  const int scaledHeight = qRound(remoteSize_.height() * scale);
+  return QRect((width() - scaledWidth) / 2, (height() - scaledHeight) / 2,
+               scaledWidth, scaledHeight);
 }
 
 void VncViewerWidget::paintGL() {
-  glClearColor(0.2, 0.2, 0.2, 1.0);
+  glClearColor(0.12f, 0.13f, 0.14f, 1.0f);
   glClear(GL_COLOR_BUFFER_BIT);
-  glViewport(0, 0, width, height);
-  int inputTexture = program.uniformLocation("inputTexture");
+
+  if (!client_) {
+    return;
+  }
+  ensureTexture();
+  if (textureWidth_ == 0) {
+    return;
+  }
+  uploadPendingRegions();
+
+  const QRect target = remoteRect();
+  if (target.isEmpty()) {
+    return;
+  }
+
+  // glViewport() works in device pixels with a bottom-left origin.
+  const qreal dpr = devicePixelRatioF();
+  const int viewportX = qRound(target.x() * dpr);
+  const int viewportY = qRound((height() - target.y() - target.height()) * dpr);
+  const int viewportW = qRound(target.width() * dpr);
+  const int viewportH = qRound(target.height() * dpr);
+  glViewport(viewportX, viewportY, viewportW, viewportH);
+
+  program_.bind();
+  vertexBuffer_.bind();
+
+  const GLuint position = attributePosition(program_);
+  const GLuint texCoord = GLuint(program_.attributeLocation("textureIndex"));
+  program_.enableAttributeArray(int(position));
+  program_.setAttributeBuffer(int(position), GL_FLOAT, 0, 2,
+                              4 * sizeof(GLfloat));
+  program_.enableAttributeArray(int(texCoord));
+  program_.setAttributeBuffer(int(texCoord), GL_FLOAT, 2 * sizeof(GLfloat), 2,
+                              4 * sizeof(GLfloat));
+
   glActiveTexture(GL_TEXTURE0);
-  glBindTexture(GL_TEXTURE_2D, texture);
-
-  glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, this->width, this->height, 0, GL_RGBA,
-               GL_UNSIGNED_BYTE, frameBuffer);
-
-  glUniform1i(inputTexture, 0);
+  glBindTexture(GL_TEXTURE_2D, texture_);
+  program_.setUniformValue("inputTexture", 0);
   glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-  //  glFlush();
+
+  program_.disableAttributeArray(int(position));
+  program_.disableAttributeArray(int(texCoord));
+  vertexBuffer_.release();
+  program_.release();
 }
 
-void VncViewerWidget::mouseMoveEvent(QMouseEvent *ev) {
-  int x = ev->x();
-  int y = ev->y();
-  client->sendPointerEvent(x, y, buttonMask);
+void VncViewerWidget::onScreenSizeChanged(int width, int height) {
+  remoteSize_ = QSize(width, height);
+  textureWidth_ = 0;  // force the texture to be recreated on the next paint
+  textureHeight_ = 0;
+  update();
 }
 
-void VncViewerWidget::mousePressEvent(QMouseEvent *e) {
-  if (e->button() & Qt::LeftButton)
-    buttonMask |= 0x01;
-  if (e->button() & Qt::MidButton)
-    buttonMask |= 0x02;
-  if (e->button() & Qt::RightButton)
-    buttonMask |= 0x04;
-  int x = e->x();
-  int y = e->y();
-  client->sendPointerEvent(x, y, buttonMask);
-  //  buttonMask &= ~(rfbButton4Mask | rfbButton5Mask);
+void VncViewerWidget::onFrameRegion(const QRect &region) {
+  if (region.isEmpty()) {
+    return;
+  }
+  // Merge with the previous region when they overlap, to keep the number of
+  // glTexSubImage2D() calls low for chatty servers.
+  for (QRect &pending : pendingRegions_) {
+    if (pending.intersects(region)) {
+      pending = pending.united(region);
+      update();
+      return;
+    }
+  }
+  pendingRegions_.append(region);
+  update();
 }
 
-void VncViewerWidget::mouseReleaseEvent(QMouseEvent *e) {
-  if (e->button() & Qt::LeftButton)
-    buttonMask &= 0xfe;
-  if (e->button() & Qt::MidButton)
-    buttonMask &= 0xfd;
-  if (e->button() & Qt::RightButton)
-    buttonMask &= 0xfb;
-  int x = e->x();
-  int y = e->y();
-  client->sendPointerEvent(x, y, buttonMask);
-  //  buttonMask &= ~(rfbButton4Mask | rfbButton5Mask);
+void VncViewerWidget::onConnectionFailed(const QString &message) {
+  errorText_ = message;
+  QMessageBox::warning(this, tr("VNC 连接失败"), message);
+}
+
+QPoint VncViewerWidget::mapToRemote(const QPoint &pos) const {
+  const QRect target = remoteRect();
+  if (target.isEmpty() || remoteSize_.isEmpty()) {
+    return QPoint(0, 0);
+  }
+  const qreal scaleX = qreal(remoteSize_.width()) / qMax(1, target.width());
+  const qreal scaleY = qreal(remoteSize_.height()) / qMax(1, target.height());
+  const int x = int((pos.x() - target.x()) * scaleX);
+  const int y = int((pos.y() - target.y()) * scaleY);
+  return QPoint(qBound(0, x, remoteSize_.width() - 1),
+                qBound(0, y, remoteSize_.height() - 1));
+}
+
+void VncViewerWidget::mouseMoveEvent(QMouseEvent *event) {
+  if (!client_) {
+    return;
+  }
+  const QPoint pos = mapToRemote(event->pos());
+  client_->sendPointerEvent(pos.x(), pos.y(), buttonMask_);
+  event->accept();
+}
+
+void VncViewerWidget::mousePressEvent(QMouseEvent *event) {
+  setFocus(Qt::MouseFocusReason);
+  switch (event->button()) {
+    case Qt::LeftButton:
+      buttonMask_ |= 0x01;
+      break;
+    case Qt::MiddleButton:
+      buttonMask_ |= 0x02;
+      break;
+    case Qt::RightButton:
+      buttonMask_ |= 0x04;
+      break;
+    default:
+      break;
+  }
+  if (client_) {
+    const QPoint pos = mapToRemote(event->pos());
+    client_->sendPointerEvent(pos.x(), pos.y(), buttonMask_);
+  }
+  event->accept();
+}
+
+void VncViewerWidget::mouseReleaseEvent(QMouseEvent *event) {
+  switch (event->button()) {
+    case Qt::LeftButton:
+      buttonMask_ &= ~0x01;
+      break;
+    case Qt::MiddleButton:
+      buttonMask_ &= ~0x02;
+      break;
+    case Qt::RightButton:
+      buttonMask_ &= ~0x04;
+      break;
+    default:
+      break;
+  }
+  if (client_) {
+    const QPoint pos = mapToRemote(event->pos());
+    client_->sendPointerEvent(pos.x(), pos.y(), buttonMask_);
+  }
+  event->accept();
 }
 
 void VncViewerWidget::wheelEvent(QWheelEvent *event) {
-  int steps;
-  int x = event->x();
-  int y = event->y();
-  int delta = event->delta();
-  for (steps = 0; steps < 10; ++steps) {
-    if (delta > 0) {
-      client->sendPointerEvent(x, y, rfbWheelUpMask);
-      client->sendPointerEvent(x, y, 0);
-    } else {
-      client->sendPointerEvent(x, y, rfbWheelDownMask);
-      client->sendPointerEvent(x, y, 0);
+  if (!client_) {
+    return;
+  }
+  int steps = event->angleDelta().y() / 120;
+  if (steps == 0 && !event->pixelDelta().isNull()) {
+    steps = event->pixelDelta().y() > 0 ? 1 : -1;
+  }
+  if (steps == 0) {
+    return;
+  }
+
+  const QPoint pos = mapToRemote(event->pos());
+  const int wheelMask = steps > 0 ? rfbWheelUpMask : rfbWheelDownMask;
+  for (int i = 0; i < qAbs(steps); ++i) {
+    client_->sendPointerEvent(pos.x(), pos.y(), buttonMask_ | wheelMask);
+    client_->sendPointerEvent(pos.x(), pos.y(), buttonMask_);
+  }
+  event->accept();
+}
+
+bool VncViewerWidget::isModifierKey(int key) {
+  switch (key) {
+    case Qt::Key_Shift:
+    case Qt::Key_Control:
+    case Qt::Key_Alt:
+    case Qt::Key_Meta:
+    case Qt::Key_AltGr:
+      return true;
+    default:
+      return false;
+  }
+}
+
+quint32 VncViewerWidget::keysymForEvent(QKeyEvent *event) {
+  switch (event->key()) {
+    case Qt::Key_Backspace:
+      return XK_BackSpace;
+    case Qt::Key_Tab:
+    case Qt::Key_Backtab:
+      return XK_Tab;
+    case Qt::Key_Return:
+    case Qt::Key_Enter:
+      return XK_Return;
+    case Qt::Key_Escape:
+      return XK_Escape;
+    case Qt::Key_Delete:
+      return XK_Delete;
+    case Qt::Key_Insert:
+      return XK_Insert;
+    case Qt::Key_Home:
+      return XK_Home;
+    case Qt::Key_End:
+      return XK_End;
+    case Qt::Key_PageUp:
+      return XK_Prior;
+    case Qt::Key_PageDown:
+      return XK_Next;
+    case Qt::Key_Left:
+      return XK_Left;
+    case Qt::Key_Right:
+      return XK_Right;
+    case Qt::Key_Up:
+      return XK_Up;
+    case Qt::Key_Down:
+      return XK_Down;
+    case Qt::Key_CapsLock:
+      return XK_Caps_Lock;
+    case Qt::Key_Shift:
+      return XK_Shift_L;
+    case Qt::Key_Control:
+      return XK_Control_L;
+    case Qt::Key_Alt:
+      return XK_Alt_L;
+    case Qt::Key_Meta:
+      return XK_Super_L;
+    default:
+      break;
+  }
+
+  if (event->key() >= Qt::Key_F1 && event->key() <= Qt::Key_F12) {
+    return quint32(XK_F1 + (event->key() - Qt::Key_F1));
+  }
+
+  const QString text = event->text();
+  if (!text.isEmpty()) {
+    const uint code = text.at(0).unicode();
+    if (code >= 0x20 && code <= 0x7e) {
+      return code;  // Latin-1 keysyms match the code point
     }
+    if (code >= 0xa0) {
+      return 0x01000000u + code;  // Unicode keysym
+    }
+    // Ctrl+letter arrives as a control character; fall back to the letter.
+    if (code < 0x20 && event->key() >= Qt::Key_A && event->key() <= Qt::Key_Z) {
+      return quint32('a' + (event->key() - Qt::Key_A));
+    }
+  }
+  return 0;
+}
+
+void VncViewerWidget::updateModifiers(Qt::KeyboardModifiers modifiers) {
+  if (!client_ || modifiers == modifiers_) {
+    return;
+  }
+  struct ModifierKeysym {
+    Qt::KeyboardModifier modifier;
+    quint32 keysym;
+  };
+  static const ModifierKeysym kModifiers[] = {
+      {Qt::ShiftModifier, XK_Shift_L},
+      {Qt::ControlModifier, XK_Control_L},
+      {Qt::AltModifier, XK_Alt_L},
+      {Qt::MetaModifier, XK_Super_L},
+  };
+  for (const ModifierKeysym &entry : kModifiers) {
+    const bool wasDown = modifiers_.testFlag(entry.modifier);
+    const bool isDown = modifiers.testFlag(entry.modifier);
+    if (wasDown != isDown) {
+      client_->sendKeyEvent(entry.keysym, isDown);
+    }
+  }
+  modifiers_ = modifiers;
+}
+
+void VncViewerWidget::releaseModifiers() {
+  if (!client_) {
+    modifiers_ = Qt::NoModifier;
+    return;
+  }
+  if (modifiers_.testFlag(Qt::ShiftModifier)) {
+    client_->sendKeyEvent(XK_Shift_L, false);
+  }
+  if (modifiers_.testFlag(Qt::ControlModifier)) {
+    client_->sendKeyEvent(XK_Control_L, false);
+  }
+  if (modifiers_.testFlag(Qt::AltModifier)) {
+    client_->sendKeyEvent(XK_Alt_L, false);
+  }
+  if (modifiers_.testFlag(Qt::MetaModifier)) {
+    client_->sendKeyEvent(XK_Super_L, false);
+  }
+  modifiers_ = Qt::NoModifier;
+
+  if (buttonMask_ != 0) {
+    buttonMask_ = 0;
+    client_->sendPointerEvent(0, 0, 0);
   }
 }
 
 void VncViewerWidget::keyPressEvent(QKeyEvent *event) {
-  rfbKeySym k = event->nativeVirtualKey();
-  client->sendKeyEvent(k, true);
+  if (event->isAutoRepeat()) {  // the server repeats keys by itself
+    event->accept();
+    return;
+  }
+  if (isModifierKey(event->key())) {
+    updateModifiers(event->modifiers());
+    event->accept();
+    return;
+  }
+  updateModifiers(event->modifiers());
+  const quint32 keysym = keysymForEvent(event);
+  if (client_ && keysym != 0) {
+    client_->sendKeyEvent(keysym, true);
+  }
+  event->accept();
 }
 
 void VncViewerWidget::keyReleaseEvent(QKeyEvent *event) {
-  rfbKeySym k = event->nativeVirtualKey();
-  client->sendKeyEvent(k, false);
+  if (event->isAutoRepeat()) {
+    event->accept();
+    return;
+  }
+  if (!isModifierKey(event->key())) {
+    const quint32 keysym = keysymForEvent(event);
+    if (client_ && keysym != 0) {
+      client_->sendKeyEvent(keysym, false);
+    }
+  }
+  updateModifiers(event->modifiers());
+  event->accept();
+}
+
+void VncViewerWidget::focusOutEvent(QFocusEvent *event) {
+  releaseModifiers();
+  QOpenGLWidget::focusOutEvent(event);
 }
 
 bool VncViewerWidget::eventFilter(QObject *watched, QEvent *event) {
-  if (event->type() == QEvent::Close) {
-    client->close();
-    glDeleteTextures(1, &texture);
-    // this->close();
+  if (event->type() == QEvent::Close && client_) {
+    client_->stop();
   }
-
-  return QWidget::eventFilter(watched, event);
+  return QOpenGLWidget::eventFilter(watched, event);
 }

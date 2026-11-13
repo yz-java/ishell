@@ -1,460 +1,1037 @@
 ﻿#include "folderitemwidget.h"
 
-#include <QDebug>
-#include <QMenu>
-#include <QPainter>
-
-#include "fileinfo.h"
 #ifdef WIN32
 #pragma execution_character_set("utf-8")
 #endif
-FolderItemWidget::FolderItemWidget(QWidget *parent, SFTPClient *sftpClient)
-    : QWidget(parent) {
+
+#include <QAction>
+#include <QComboBox>
+#include <QCursor>
+#include <QDir>
+#include <QDragEnterEvent>
+#include <QDropEvent>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QHBoxLayout>
+#include <QHeaderView>
+#include <QKeyEvent>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMenu>
+#include <QMessageBox>
+#include <QMimeData>
+#include <QMouseEvent>
+#include <QPushButton>
+#include <QSettings>
+#include <QTimer>
+#include <QTreeWidget>
+#include <QUrl>
+#include <QVBoxLayout>
+
+#include "components/confirmdialog.h"
+#include "components/transferdialog.h"
+#include "sftpclient.h"
+
+namespace {
+
+const char kTransferProtocolKey[] = "fileManager/transferProtocol";
+
+// 速率标签：每 500ms 检查一次“是否还在动”，1.5 秒没有新样本就认为卡住。
+const int kSpeedRefreshMs = 500;
+const int kStallTimeoutMs = 1500;
+
+QIcon iconForFile(int fileType, int targetFileType) {
+  if (fileType == RemoteFileDirectory ||
+      (fileType == RemoteFileSymlink &&
+       targetFileType == RemoteFileDirectory)) {
+    return QIcon(QStringLiteral(":/icons/folder.png"));
+  }
+  return QIcon(QStringLiteral(":/icons/file.png"));
+}
+
+QString fileTypeText(int fileType) {
+  switch (fileType) {
+    case RemoteFileDirectory:
+      return QObject::tr("目录");
+    case RemoteFileRegular:
+      return QObject::tr("文件");
+    case RemoteFileSymlink:
+      return QObject::tr("符号链接");
+    case RemoteFileFifo:
+      return QObject::tr("管道");
+    case RemoteFileSocket:
+      return QObject::tr("套接字");
+    case RemoteFileCharDevice:
+      return QObject::tr("字符设备");
+    case RemoteFileBlockDevice:
+      return QObject::tr("块设备");
+    default:
+      return QObject::tr("未知");
+  }
+}
+
+bool isNavigableDirectory(const FileInfo_S &info) {
+  return info.fileType == RemoteFileDirectory ||
+         (info.fileType == RemoteFileSymlink &&
+          info.targetFileType == RemoteFileDirectory);
+}
+
+}  // namespace
+
+FolderItemWidget::FolderItemWidget(QWidget *parent, SFTPClient *client)
+    : QWidget(parent), sftpClient(client) {
   setAcceptDrops(true);
-  this->sftpClient = sftpClient;
-  //    setAutoFillBackground(true);
-  connect(sftpClient, &SFTPClient::opendirCallBack, this, [=](FileInfo_S info) {
-    if (info.fileName == "." || info.fileName == "..") {
-      return;
-    }
-    QTreeWidgetItem *item = new QTreeWidgetItem(treeView);
+  initUi();
+  connectClient();
+}
 
-    item->setText(0, info.fileName);
-    item->setText(1, info.fileSize);
-    item->setText(2, info.fileNum);
+FolderItemWidget::~FolderItemWidget() = default;
 
-    if (info.fileType == 1) {
-      item->setIcon(0, QIcon(":/icons/folder.png"));
-      item->setText(3, "目录");
-    } else if (info.fileType == 2) {
-      item->setIcon(0, QIcon(":/icons/file.png"));
-      item->setText(3, "文件");
-    } else if (info.fileType == 3) {
-      item->setIcon(0, QIcon(":/icons/folder.png"));
-      item->setText(3, "符号链接");
-    }
-    item->setText(4, info.permission);
-    item->setText(5, info.userOrGroup);
-    //        QString currentPath=currentItem->text(6);
-    item->setText(6, currentDirPath + "/" + info.fileName);
-    info.filePath = currentDirPath + "/" + info.fileName;
-    item->setData(0, Qt::UserRole + 1, QVariant::fromValue(info));
+void FolderItemWidget::initUi() {
+  QVBoxLayout *layout = new QVBoxLayout(this);
+  layout->setContentsMargins(0, 0, 0, 0);
 
-    item->setText(7, info.updateTime);
-  });
+  QHBoxLayout *titleLayout = new QHBoxLayout;
 
-  connect(sftpClient, &SFTPClient::fileUploadProcess, this,
-          [&](int fileSize, int currentSize, float process) {
-            int p = process * 100;
-            progressBarMaster->setValue(p);
-            p = QString::number(process, 'f', 4).mid(4, 6).toInt();
-            progressBarChild->setValue(p);
-          });
-  connect(sftpClient, &SFTPClient::fileUploadSuccess, this, [=]() {
-    progressBarMaster->setHidden(true);
-    progressBarChild->setHidden(true);
-    treeView->setEnabled(true);
-    QMessageBox::information(this, "提示", "上传完成");
-    treeView->clear();
-    sftpClient->asyncOpendir(currentDirPath);
-  });
-
-  connect(sftpClient, &SFTPClient::fileDownloadProcess, this,
-          [&](int fileSize, int currentSize, float process) {
-            int p = process * 100;
-            progressBarMaster->setValue(p);
-            p = QString::number(process, 'f', 4).mid(4, 6).toInt();
-            progressBarChild->setValue(p);
-          });
-  connect(sftpClient, &SFTPClient::fileDownloadSuccess, this, [&]() {
-    progressBarMaster->setHidden(true);
-    progressBarChild->setHidden(true);
-    treeView->setEnabled(true);
-    QMessageBox::information(this, "提示", "下载完成");
-  });
-
-  QVBoxLayout *vDirlayout = new QVBoxLayout(this);
-  vDirlayout->setMargin(0);
-
-  QHBoxLayout *titlelayout = new QHBoxLayout(this);
-
-  QPushButton *returnButton = new QPushButton("返回上一级");
-  connect(returnButton, &QPushButton::clicked, this, [=]() {
-    QString currentDirStr = this->currentDirEdit->text();
-    if (currentDirStr != "/") {
-      currentDirStr.remove(currentDirStr.lastIndexOf('/'),
-                           currentDirStr.length() -
-                               currentDirStr.lastIndexOf('/'));
-    }
-    if (currentDirStr.isEmpty()) {
-      currentDirStr = "/";
-    }
-    this->setCurrentDirEdit(currentDirStr);
-    treeView->clear();
-    sftpClient->asyncOpendir(currentDirPath);
-  });
+  returnButton = new QPushButton(tr("返回上一级"), this);
   returnButton->setFixedHeight(30);
-  titlelayout->addWidget(returnButton);
+  connect(returnButton, &QPushButton::clicked, this,
+          [this]() { navigateTo(parentRemotePath(currentDirPath)); });
+  titleLayout->addWidget(returnButton);
 
-  currentDirEdit = new QLineEdit;
+  currentDirEdit = new QLineEdit(this);
   currentDirEdit->setFixedHeight(30);
   connect(currentDirEdit, &QLineEdit::returnPressed, this,
           &FolderItemWidget::jumpDir);
-  titlelayout->addWidget(currentDirEdit);
+  titleLayout->addWidget(currentDirEdit);
 
-  QPushButton *gotoButton = new QPushButton("跳转");
-  connect(gotoButton, &QPushButton::clicked, this, &FolderItemWidget::jumpDir);
+  gotoButton = new QPushButton(tr("跳转"), this);
   gotoButton->setFixedHeight(30);
-  gotoButton->setShortcut(Qt::Key_Escape);
   gotoButton->setDefault(true);
-  titlelayout->addWidget(gotoButton);
-  //  QPushButton *refreshButton = new QPushButton("刷新");
-  //  connect(refreshButton, &QPushButton::clicked, this, [=]() {
-  //    treeView->clear();
-  //    sftpClient->asyncOpendir(currentDirPath);
-  //  });
-  //  refreshButton->setFixedHeight(30);
-  //  titlelayout->addWidget(refreshButton);
+  connect(gotoButton, &QPushButton::clicked, this, &FolderItemWidget::jumpDir);
+  titleLayout->addWidget(gotoButton);
 
-  //  QPushButton *newFolderButton = new QPushButton("新建目录");
-  //  connect(newFolderButton, &QPushButton::clicked, this,
-  //          [=]() { this->createFolder(); });
-  //  newFolderButton->setFixedHeight(30);
-  //  titlelayout->addWidget(newFolderButton);
+  titleLayout->addWidget(new QLabel(tr("传输方式"), this));
+  protocolCombo_ = new QComboBox(this);
+  protocolCombo_->setObjectName(QStringLiteral("transferProtocolCombo"));
+  protocolCombo_->setFixedHeight(30);
+  protocolCombo_->addItem(tr("SFTP"), QStringLiteral("sftp"));
+  protocolCombo_->addItem(tr("SCP"), QStringLiteral("scp"));
+  const QString savedProtocol =
+      QSettings().value(QLatin1String(kTransferProtocolKey),
+                        QStringLiteral("sftp")).toString();
+  transferProtocol_ = savedProtocol.compare(QStringLiteral("scp"),
+                                             Qt::CaseInsensitive) == 0
+                          ? TransferProtocol::Scp
+                          : TransferProtocol::Sftp;
+  protocolCombo_->setCurrentIndex(transferProtocol_ == TransferProtocol::Scp
+                                      ? 1
+                                      : 0);
+  protocolCombo_->setToolTip(
+      tr("SFTP：通过 SFTP 子系统传输，功能完整；SCP：调用远端 scp 命令，"
+         "仅支持单个文件"));
+  connect(protocolCombo_, QOverload<int>::of(&QComboBox::currentIndexChanged),
+          this, [this](int index) {
+            transferProtocol_ = index == 1 ? TransferProtocol::Scp
+                                           : TransferProtocol::Sftp;
+            QSettings().setValue(
+                QLatin1String(kTransferProtocolKey),
+                transferProtocol_ == TransferProtocol::Scp
+                    ? QStringLiteral("scp")
+                    : QStringLiteral("sftp"));
+          });
+  titleLayout->addWidget(protocolCombo_);
 
-  vDirlayout->addLayout(titlelayout);
+  layout->addLayout(titleLayout);
+
   treeView = new QTreeWidget(this);
-  treeView->setContextMenuPolicy(Qt::CustomContextMenu);
-  treeView->sortByColumn(0, Qt::SortOrder::AscendingOrder);
+  treeView->setColumnCount(ColumnCount);
+  treeView->setHeaderLabels(QStringList() << tr("文件名") << tr("大小")
+                                          << tr("目录/链接个数") << tr("类型")
+                                          << tr("权限") << tr("用户/用户组")
+                                          << tr("父路径") << tr("修改时间"));
+  treeView->hideColumn(PathColumn);
+  treeView->setColumnWidth(NameColumn, 240);
+  treeView->setColumnWidth(SizeColumn, 90);
+  treeView->setColumnWidth(LinkCountColumn, 100);
+  treeView->setColumnWidth(TypeColumn, 90);
+  treeView->setColumnWidth(PermissionColumn, 110);
+  treeView->setColumnWidth(OwnerColumn, 140);
+  treeView->setColumnWidth(ModifiedColumn, 160);
+  treeView->setRootIsDecorated(false);
   treeView->setSortingEnabled(true);
-  treeView->setColumnCount(8); //设置列
-  treeView->hideColumn(6);
-  treeView->setColumnWidth(0, 200);
-  treeView->setHeaderLabels(QStringList() << "文件名"
-                                          << "大小"
-                                          << "目录/链接个数"
-                                          << "类型"
-                                          << "权限"
-                                          << "用户/用户组"
-                                          << "父路径"
-                                          << "修改时间");
+  treeView->sortByColumn(NameColumn, Qt::AscendingOrder);
+  treeView->setSelectionMode(QAbstractItemView::ExtendedSelection);
+  treeView->setContextMenuPolicy(Qt::CustomContextMenu);
+  treeView->installEventFilter(this);
+
   QFont font;
   font.setPointSize(12);
   treeView->setFont(font);
-  treeView->installEventFilter(this);
-  treeView->setSelectionMode(
-      QAbstractItemView::SelectionMode::ExtendedSelection);
+
   connect(treeView, &QTreeWidget::itemDoubleClicked, this,
-          [=](QTreeWidgetItem *item, int column) {
-            qDebug() << "双击";
-            QString currentPath = item->text(6);
-            setCurrentDirEdit(currentPath);
-            qDebug() << "打开路径：" << currentPath;
-            treeView->clear();
-            //        treeView->update();
-            sftpClient->asyncOpendir(currentPath);
-          });
-
-  connect(treeView, &QTreeWidget::itemActivated,
-          [&](QTreeWidgetItem *item, int column) { qDebug() << "回车"; });
-  connect(treeView, &QTreeWidget::itemPressed, this,
-          [=](QTreeWidgetItem *item, int column) {
-            if (item == NULL) {
-              treeView->clearSelection();
+          [this](QTreeWidgetItem *item, int) {
+            if (!item) {
+              return;
+            }
+            const FileInfo_S info =
+                item->data(NameColumn, Qt::UserRole + 1).value<FileInfo_S>();
+            if (isNavigableDirectory(info)) {
+              navigateTo(info.filePath);
             }
           });
-  connect(treeView, SIGNAL(customContextMenuRequested(const QPoint &)), this,
-          SLOT(popMenu(const QPoint &)));
-  vDirlayout->addWidget(treeView);
+  connect(treeView, &QTreeWidget::customContextMenuRequested, this,
+          &FolderItemWidget::popMenu);
 
-  progressBarMaster = new QProgressBar;
-  progressBarMaster->setHidden(true);
-  progressBarChild = new QProgressBar;
-  progressBarChild->setHidden(true);
-  vDirlayout->addWidget(progressBarMaster);
-  vDirlayout->addWidget(progressBarChild);
-  setLayout(vDirlayout);
-  confirmDialog = new ConfirmDialog(this);
-  connect(confirmDialog, &ConfirmDialog::confirmEditEvent, this,
-          [=](QString newName) {
-            if (fileOption == FileOption::RENAME) {
-              QTreeWidgetItem *item = treeView->currentItem();
-              FileInfo_S info =
-                  item->data(0, Qt::UserRole + 1).value<FileInfo_S>();
-              QString filePath = item->text(6);
-              QFileInfo fileInfo(filePath);
-              QString newFileName = newName;
-              // if (info.fileType == 2) {
-              //   newFileName += "." + fileInfo.suffix();
-              // }
-              QString targetPathName =
-                  fileInfo.absolutePath() + "/" + newFileName;
-              qDebug() << filePath << " to " << targetPathName;
-              bool status = sftpClient->rename(filePath, targetPathName);
-              if (status) {
-                item->setText(0, newFileName);
-                item->setText(6, targetPathName);
-              }
-            }
-            if (fileOption == FileOption::MKDIR) {
-              bool status = sftpClient->mkdir(currentDirPath + "/" + newName);
-              if (status) {
-                treeView->clear();
-                sftpClient->asyncOpendir(currentDirPath);
-              }
-            }
-            fileOption = FileOption::DEFAULT;
-          });
-}
+  layout->addWidget(treeView);
 
-FolderItemWidget::~FolderItemWidget() {}
-
-void FolderItemWidget::setCurrentDirEdit(QString currentDir) {
-  this->currentDirPath = currentDir.replace("//", "/");
-  this->currentDirEdit->setText(currentDir);
-}
-
-void FolderItemWidget::clearTreeWidget() { this->treeView->clear(); }
-
-void FolderItemWidget::setCurrentDir(QString currentDir) {
-  this->currentDirPath = currentDir.replace("//", "/");
-}
-
-void FolderItemWidget::dragEnterEvent(QDragEnterEvent *event) {
-  event->acceptProposedAction();
-}
-
-void FolderItemWidget::dragMoveEvent(QDragMoveEvent *event) {
-  event->acceptProposedAction();
-}
-
-void FolderItemWidget::dropEvent(QDropEvent *event) {
-  const QMimeData *mimeData = event->mimeData();
-  if (mimeData->hasUrls()) {
-    QList<QUrl> urlList = mimeData->urls();
-    for (QUrl url : urlList) {
-      QString filePath = url.toLocalFile();
-      this->fileUpload(filePath);
-    }
-  }
-}
-
-void FolderItemWidget::paintEvent(QPaintEvent *event) { Q_UNUSED(event); }
-
-void FolderItemWidget::popMenu(const QPoint &p) {
-  QTreeWidgetItem *curItem = treeView->currentItem(); //获取当前被点击的节点
-
-  QMenu menu(treeView);
-
-  QList<QTreeWidgetItem *> items = treeView->selectedItems();
-  if (items.size() > 1) {
-    QAction *deleteAction = new QAction("删除", this);
-    connect(deleteAction, &QAction::triggered, this,
-            [&]() { deleteQTreeWidgetItems(items); });
-    menu.addAction(deleteAction);
-    goto END;
-  }
-  if (curItem == NULL) {
-    QAction *refreshAction = new QAction("刷新", this);
-    connect(refreshAction, &QAction::triggered, this, [=]() {
-      treeView->clear();
-      sftpClient->asyncOpendir(currentDirPath);
-    });
-    menu.addAction(refreshAction);
-    QAction *mkdirAction = new QAction("新建文件夹", this);
-    connect(mkdirAction, &QAction::triggered, this, [&]() { createFolder(); });
-    menu.addAction(mkdirAction);
-    QAction *uploadAction = new QAction("上传文件", this);
-    connect(uploadAction, &QAction::triggered, this,
-            [&]() { this->fileUpload(""); });
-    menu.addAction(uploadAction);
-  } else {
-    FileInfo_S info = curItem->data(0, Qt::UserRole + 1).value<FileInfo_S>();
-    QAction *renameAction = new QAction("重命名", this);
-    connect(renameAction, &QAction::triggered, this, [=]() {
-      QString filePath = curItem->text(6);
-      QFileInfo fileInfo(filePath);
-      confirmDialog->setTitleText("请输入文件名");
-      confirmDialog->setEditText(fileInfo.fileName());
-      confirmDialog->setOkButtonName("修改");
-      fileOption = FileOption::RENAME;
-      confirmDialog->show();
-    });
-    menu.addAction(renameAction);
-
-    QAction *deleteAction = new QAction("删除", this);
-    connect(deleteAction, &QAction::triggered, this, [&]() {
-      QString path = curItem->text(6);
-      int result = QMessageBox::warning(
-          this, "资源删除提示", "是否删除" + info.fileName,
-          QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
-      if (result != QMessageBox::Yes) {
-        return;
-      }
-      qDebug() << "删除 ==> " << path;
-      bool status = false;
-      if (info.fileType == 2) {
-        status = sftpClient->removeFile(path);
-      }
-      if (info.fileType == 1) {
-        status = sftpClient->rmdir(path);
-      }
-      if (status) {
-        delete curItem;
-      }
-    });
-    menu.addAction(deleteAction);
-
-    //    if (info.fileType == 1 || info.fileType == 3) {
-
-    //    }
-
-    if (info.fileType == 2) {
-      QAction *downloadAction = new QAction("下载", this);
-      connect(downloadAction, &QAction::triggered, this,
-              [&]() { fileDownload(curItem->text(6)); });
-      menu.addAction(downloadAction);
-    }
-  }
-END:
-  menu.exec(QCursor::pos()); //在当前鼠标位置显示
-}
-
-void FolderItemWidget::treeWidgetItemRefresh(QTreeWidgetItem *item) {
-  //    FileInfo_S info=item->data(0,Qt::UserRole+1).value<FileInfo_S>();
-  int count = item->childCount();
-  for (int i = 0; i < count; i++) {
-    item->removeChild(item->takeChild(0));
-  }
-  QString currentPath = item->text(6);
-  item->setExpanded(true);
-  sftpClient->asyncOpendir(currentPath);
-}
-
-void FolderItemWidget::fileUpload(QString filePath) {
-  if (filePath.isEmpty()) {
-    filePath = QFileDialog::getOpenFileName(
-        this, tr("选择文件"), "", tr("*"), 0, QFileDialog::DontUseNativeDialog);
-  }
-  if (filePath.isEmpty()) {
-    return;
-  }
-  QFileInfo info(filePath);
-  QString fileName = info.fileName();
-  sftpClient->asyncScpUpload(filePath, currentDirPath + "/" + fileName);
-  progressBarMaster->setHidden(false);
-  progressBarChild->setHidden(false);
-  treeView->setEnabled(false);
-}
-
-void FolderItemWidget::fileDownload(QString remotePath) {
-  QFileDialog *dialog = new QFileDialog();
-  dialog->setFileMode(QFileDialog::Directory);
-  if (!dialog->exec()) {
-    return;
-  }
-  QString localPath = dialog->selectedFiles().at(0);
-  qDebug() << "选择本地路径：" << localPath;
-  QFileInfo info(remotePath);
-  localPath += "/" + info.fileName();
-  qDebug() << "localPath ==> " << localPath;
-  QFileInfo localFileInfo(localPath);
-  if (localFileInfo.exists()) {
-    int code = QMessageBox::warning(this, "警告", "是否覆盖本地文件",
-                                    QMessageBox::No | QMessageBox::Yes,
-                                    QMessageBox::Yes);
-    if (code == QMessageBox::No) {
+  speedWatchdog = new QTimer(this);
+  speedWatchdog->setInterval(kSpeedRefreshMs);
+  connect(speedWatchdog, &QTimer::timeout, this, [this]() {
+    if (!transferInProgress || !lastSampleClock.isValid()) {
       return;
     }
+    // 超过 kStallTimeoutMs 没有新样本说明传输卡住了，别把旧速率一直挂着。
+    if (lastSampleClock.elapsed() >= kStallTimeoutMs && lastRate != 0) {
+      lastRate = 0;
+      updateSpeedLabel();
+    }
+  });
+
+  setLayout(layout);
+
+  confirmDialog = new ConfirmDialog(this);
+  connect(confirmDialog, &ConfirmDialog::confirmEditEvent, this,
+          [this](QString input) {
+            const FileOption option = fileOption;
+            fileOption = FileOption::DEFAULT;
+
+            const QString newName = input.trimmed();
+            if (newName.isEmpty() || newName.contains(QLatin1Char('/')) ||
+                newName == QLatin1String(".") ||
+                newName == QLatin1String("..")) {
+              QMessageBox::warning(this, tr("提示"),
+                                   tr("文件名不能为空，且不能包含 /"));
+              return;
+            }
+
+            if (option == FileOption::RENAME) {
+              QTreeWidgetItem *item = treeView->currentItem();
+              if (!item) {
+                return;
+              }
+              FileInfo_S info =
+                  item->data(NameColumn, Qt::UserRole + 1).value<FileInfo_S>();
+              if (newName == info.fileName) {
+                return;
+              }
+              const QString targetPath =
+                  joinRemotePath(parentRemotePath(info.filePath), newName);
+              if (!sftpClient->rename(info.filePath, targetPath)) {
+                return;
+              }
+              info.fileName = newName;
+              info.filePath = targetPath;
+              item->setText(NameColumn, newName);
+              item->setText(PathColumn, targetPath);
+              item->setToolTip(NameColumn, targetPath);
+              item->setData(NameColumn, Qt::UserRole + 1,
+                            QVariant::fromValue(info));
+              if (treeView->isSortingEnabled()) {
+                treeView->sortItems(
+                    treeView->header()->sortIndicatorSection(),
+                    treeView->header()->sortIndicatorOrder());
+              }
+            } else if (option == FileOption::MKDIR) {
+              if (sftpClient->mkdir(joinRemotePath(currentDirPath, newName))) {
+                refresh();
+              }
+            }
+          });
+}
+
+void FolderItemWidget::connectClient() {
+  connect(sftpClient, &SFTPClient::directoryLoaded, this,
+          &FolderItemWidget::onDirectoryLoaded);
+  connect(sftpClient, &SFTPClient::directoryLoadFailed, this,
+          [this](const QString &dirPath, const QString &message) {
+            if (normalizeRemotePath(dirPath) != currentDirPath) {
+              return;
+            }
+            QMessageBox::warning(this, tr("错误"), message);
+          });
+
+  connect(sftpClient, &SFTPClient::fileUploadProgress, this,
+          [this](qint64 totalSize, qint64 currentSize, qint64 bytesPerSecond) {
+            updateProgress(totalSize, currentSize, bytesPerSecond);
+          });
+  connect(sftpClient, &SFTPClient::fileUploadSuccess, this, [this]() {
+    completeActiveTask(TransferDone, QString());
+    finishBatch();
+  });
+  connect(sftpClient, &SFTPClient::fileUploadFailed, this,
+          [this](const QString &message) {
+            // 用户主动取消不是错误：不算失败，也不再弹失败框。
+            const bool cancelled =
+                cancelRequested ||
+                message == SFTPClient::transferCancelledMessage();
+            if (cancelled) {
+              completeActiveTask(TransferCancelled, QString());
+              markPendingCancelled();
+            } else {
+              completeActiveTask(TransferFailed, message);
+              // 只跳过这一个文件，队列里的其余文件继续传。
+            }
+            finishBatch();
+          });
+
+  connect(sftpClient, &SFTPClient::fileDownloadProgress, this,
+          [this](qint64 totalSize, qint64 currentSize, qint64 bytesPerSecond) {
+            updateProgress(totalSize, currentSize, bytesPerSecond);
+          });
+  connect(sftpClient, &SFTPClient::fileDownloadSuccess, this, [this]() {
+    completeActiveTask(TransferDone, QString());
+    finishBatch();
+  });
+  connect(sftpClient, &SFTPClient::fileDownloadFailed, this,
+          [this](const QString &message) {
+            const bool cancelled =
+                cancelRequested ||
+                message == SFTPClient::transferCancelledMessage();
+            if (cancelled) {
+              completeActiveTask(TransferCancelled, QString());
+              markPendingCancelled();
+            } else {
+              completeActiveTask(TransferFailed, message);
+            }
+            finishBatch();
+          });
+
+  connect(sftpClient, &SFTPClient::disconnected, this, [this]() {
+    // 连接已断开，工作线程不会再有响应：把未完成的任务标红，别让界面
+    // 一直停在“传输中”。
+    if (activeTask >= 0 && activeTask < transferTasks.size() &&
+        transferTasks.at(activeTask).state == TransferRunning) {
+      completeActiveTask(TransferFailed, tr("连接已断开"));
+    }
+    for (int i = 0; i < transferTasks.size(); ++i) {
+      if (transferTasks.at(i).state == TransferPending) {
+        transferTasks[i].state = TransferFailed;
+        transferTasks[i].message = tr("连接已断开");
+        updateTaskRow(i);
+      }
+    }
+    activeTask = -1;
+    transferInProgress = false;
+    setTransferBusy(false);
+    setEnabled(false);
+  });
+}
+
+void FolderItemWidget::navigateTo(const QString &dirPath) {
+  const QString normalized = normalizeRemotePath(dirPath);
+  currentDirPath = normalized;
+  currentDirEdit->setText(normalized);
+  treeView->clear();
+  sftpClient->asyncOpendir(normalized);
+}
+
+void FolderItemWidget::refresh() {
+  sftpClient->asyncOpendir(currentDirPath);
+}
+
+void FolderItemWidget::jumpDir() {
+  navigateTo(currentDirEdit->text());
+}
+
+TransferDialog *FolderItemWidget::ensureTransferDialog() {
+  if (!transferDialog) {
+    transferDialog = new TransferDialog(this);
+    connect(transferDialog, &TransferDialog::addFilesRequested, this,
+            &FolderItemWidget::chooseFilesAndUpload);
+    connect(transferDialog, &TransferDialog::startRequested, this,
+            &FolderItemWidget::startPendingUploads);
+    connect(transferDialog, &TransferDialog::cancelRequested, this,
+            &FolderItemWidget::cancelActiveTransfer);
+    connect(transferDialog, &TransferDialog::clearRequested, this,
+            &FolderItemWidget::clearTasks);
   }
-  sftpClient->asyncScpDownload(remotePath, localPath);
-  progressBarMaster->setHidden(false);
-  progressBarChild->setHidden(false);
-  treeView->setEnabled(false);
+  return transferDialog;
+}
+
+void FolderItemWidget::cancelActiveTransfer() {
+  if (!transferInProgress || cancelRequested) {
+    return;
+  }
+  cancelRequested = true;
+  if (transferDialog) {
+    transferDialog->setCancelPending(true);
+  }
+  sftpClient->cancelTransfer();
+}
+
+void FolderItemWidget::startPendingUploads() {
+  if (transferInProgress || !hasPendingTask()) {
+    return;
+  }
+  batchArmed = true;
+  if (startNextPendingTask() < 0) {
+    batchArmed = false;  // 起不动（会话未就绪等），别卡在“已开始”
+  }
+  updateStartButton();
+}
+
+bool FolderItemWidget::hasPendingTask() const {
+  for (const TransferTask &task : transferTasks) {
+    if (task.state == TransferPending) {
+      return true;
+    }
+  }
+  return false;
+}
+
+void FolderItemWidget::updateStartButton() {
+  if (transferDialog) {
+    transferDialog->setStartEnabled(!transferInProgress && hasPendingTask());
+  }
+}
+
+void FolderItemWidget::setTransferBusy(bool busy) {
+  // 传输期间禁用目录树等操作：删除/新建走的是阻塞式调用，会和正在传输的
+  // 工作线程抢同一个 libssh2 会话。传输窗口里的“添加文件”仍然可用。
+  treeView->setEnabled(!busy);
+  returnButton->setEnabled(!busy);
+  gotoButton->setEnabled(!busy);
+  currentDirEdit->setEnabled(!busy);
+  protocolCombo_->setEnabled(!busy);
+  if (!busy) {
+    endTransfer();
+  }
+  if (transferDialog) {
+    transferDialog->setTransferring(busy);
+  }
+}
+
+void FolderItemWidget::beginTransfer(bool upload) {
+  progressIsUpload = upload;
+  cancelRequested = false;
+  lastRate = -1;
+  lastSampleClock.invalidate();
+  if (transferDialog) {
+    transferDialog->setCancelPending(false);
+  }
+  updateSpeedLabel();
+  speedWatchdog->start();
+}
+
+void FolderItemWidget::endTransfer() {
+  speedWatchdog->stop();
+  cancelRequested = false;
+  lastRate = -1;
+  lastSampleClock.invalidate();
+  if (transferDialog) {
+    transferDialog->clearSpeed();
+  }
+}
+
+void FolderItemWidget::updateSpeedLabel() {
+  if (!transferDialog) {
+    return;
+  }
+  if (!transferInProgress) {
+    transferDialog->clearSpeed();
+    return;
+  }
+  transferDialog->setSpeed(lastRate, lastRate >= 0, progressIsUpload);
+}
+
+TransferItem FolderItemWidget::toTransferItem(const TransferTask &task) const {
+  TransferItem item;
+  item.upload = task.upload;
+  item.name = task.name;
+  item.totalSize = task.totalSize;
+  item.doneSize = task.doneSize;
+  item.message = task.message;
+  switch (task.state) {
+    case TransferRunning:
+      item.state = TransferItem::Running;
+      break;
+    case TransferDone:
+      item.state = TransferItem::Done;
+      break;
+    case TransferFailed:
+      item.state = TransferItem::Failed;
+      break;
+    case TransferCancelled:
+      item.state = TransferItem::Cancelled;
+      break;
+    case TransferPending:
+    default:
+      item.state = TransferItem::Pending;
+      break;
+  }
+  return item;
+}
+
+void FolderItemWidget::appendTask(const TransferTask &task) {
+  transferTasks.append(task);
+  TransferDialog *dialog = ensureTransferDialog();
+  dialog->appendRow(toTransferItem(transferTasks.last()));
+  updateStartButton();
+  dialog->show();
+  dialog->raise();
+  dialog->activateWindow();
+}
+
+void FolderItemWidget::updateTaskRow(int index) {
+  if (!transferDialog || index < 0 || index >= transferTasks.size()) {
+    return;
+  }
+  transferDialog->updateRow(index, toTransferItem(transferTasks.at(index)));
+}
+
+void FolderItemWidget::updateOverallProgress() {
+  // 总进度按字节算：已完成任务计满，正在传的按已传字节，排队的不计。
+  // 大小未知（0）的任务不参与，避免把总进度拉偏。
+  qint64 total = 0;
+  qint64 done = 0;
+  for (const TransferTask &task : transferTasks) {
+    if (task.totalSize <= 0) {
+      continue;
+    }
+    total += task.totalSize;
+    done += (task.state == TransferDone) ? task.totalSize : task.doneSize;
+  }
+  if (transferDialog) {
+    transferDialog->setOverallProgress(done, total);
+  }
+}
+
+int FolderItemWidget::startNextPendingTask() {
+  int index = -1;
+  for (int i = 0; i < transferTasks.size(); ++i) {
+    if (transferTasks.at(i).state == TransferPending) {
+      index = i;
+      break;
+    }
+  }
+  if (index < 0) {
+    return -1;
+  }
+
+  if (!sftpClient->isReady()) {
+    // 会话没了：剩下的任务直接判失败，不要再一个个试。
+    for (int i = 0; i < transferTasks.size(); ++i) {
+      if (transferTasks.at(i).state == TransferPending) {
+        transferTasks[i].state = TransferFailed;
+        transferTasks[i].message = tr("SFTP 会话未就绪");
+        updateTaskRow(i);
+      }
+    }
+    return -1;
+  }
+
+  startTask(index);
+  return index;
+}
+
+void FolderItemWidget::startTask(int index) {
+  if (index < 0 || index >= transferTasks.size()) {
+    return;
+  }
+  TransferTask &task = transferTasks[index];
+  task.state = TransferRunning;
+  task.doneSize = 0;
+  task.message.clear();
+
+  activeTask = index;
+  transferInProgress = true;
+  cancelRequested = false;
+  updateTaskRow(index);
+  setTransferBusy(true);
+  beginTransfer(task.upload);
+  updateOverallProgress();
+
+  // 路径先拷出来：下面调用不会改 transferTasks，但避免长引用跨调用。
+  const QString localPath = task.localPath;
+  const QString remotePath = task.remotePath;
+  if (task.upload) {
+    if (transferProtocol_ == TransferProtocol::Scp) {
+      sftpClient->asyncScpUpload(localPath, remotePath);
+    } else {
+      sftpClient->asyncSftpUpload(localPath, remotePath);
+    }
+    return;
+  }
+  if (transferProtocol_ == TransferProtocol::Scp) {
+    sftpClient->asyncScpDownload(remotePath, localPath);
+  } else {
+    sftpClient->asyncSftpDownload(remotePath, localPath);
+  }
+  updateStartButton();
+}
+
+void FolderItemWidget::completeActiveTask(TransferState state,
+                                          const QString &message) {
+  if (activeTask < 0 || activeTask >= transferTasks.size()) {
+    return;
+  }
+  const int index = activeTask;
+  activeTask = -1;
+
+  TransferTask &task = transferTasks[index];
+  task.state = state;
+  if (state == TransferDone && task.totalSize > 0) {
+    task.doneSize = task.totalSize;
+  }
+  task.message = message;
+
+  transferInProgress = false;
+  updateTaskRow(index);
+  updateOverallProgress();
+  endTransfer();
+  updateStartButton();
+}
+
+void FolderItemWidget::finishBatch() {
+  // 只有被“开始上传”放行过的批次才会自动接着传下一个；否则文件停在等待状态。
+  if (batchArmed && startNextPendingTask() >= 0) {
+    return;
+  }
+
+  batchArmed = false;
+  transferInProgress = false;
+  activeTask = -1;
+  setTransferBusy(false);
+  updateOverallProgress();
+  updateStartButton();
+  refresh();
+
+  int done = 0;
+  int failed = 0;
+  int cancelled = 0;
+  QStringList failedNames;
+  for (const TransferTask &task : transferTasks) {
+    if (task.state == TransferDone) {
+      ++done;
+    } else if (task.state == TransferFailed) {
+      ++failed;
+      failedNames << task.name;
+    } else if (task.state == TransferCancelled) {
+      ++cancelled;
+    }
+  }
+
+  // 用户主动取消不是错误：列表里已经标了“已取消”，不再弹框。
+  if (cancelled > 0 && failed == 0) {
+    return;
+  }
+  if (failed > 0) {
+    QMessageBox::warning(this, tr("传输完成，但部分文件失败"),
+                         tr("成功 %1 个，失败 %2 个:\n%3")
+                             .arg(done)
+                             .arg(failed)
+                             .arg(failedNames.join(QLatin1Char('\n'))));
+  } else if (done > 0) {
+    QMessageBox::information(this, tr("提示"),
+                             tr("传输完成（%1 个文件）").arg(done));
+  }
+}
+
+void FolderItemWidget::markPendingCancelled() {
+  for (int i = 0; i < transferTasks.size(); ++i) {
+    if (transferTasks.at(i).state == TransferPending) {
+      transferTasks[i].state = TransferCancelled;
+      updateTaskRow(i);
+    }
+  }
+  updateStartButton();
+}
+
+void FolderItemWidget::clearTasks() {
+  if (transferInProgress) {
+    return;  // 传输中不清，避免任务和列表行的下标错位
+  }
+  transferTasks.clear();
+  activeTask = -1;
+  batchArmed = false;
+  lastRate = -1;
+  if (transferDialog) {
+    transferDialog->clearRows();
+    transferDialog->setOverallProgress(0, 0);
+    transferDialog->hide();  // 没有记录了，窗口收起来
+  }
+  updateStartButton();
+}
+
+void FolderItemWidget::updateProgress(qint64 totalSize, qint64 currentSize,
+                                      qint64 bytesPerSecond) {
+  if (activeTask >= 0 && activeTask < transferTasks.size()) {
+    TransferTask &task = transferTasks[activeTask];
+    if (totalSize > 0) {
+      task.totalSize = totalSize;
+    }
+    task.doneSize = currentSize;
+    updateTaskRow(activeTask);
+    updateOverallProgress();
+  }
+
+  lastRate = bytesPerSecond;
+  lastSampleClock.restart();
+  updateSpeedLabel();
+}
+
+void FolderItemWidget::onDirectoryLoaded(
+    const QString &dirPath, const QList<FileInfo_S> &entries) {
+  const QString normalized = normalizeRemotePath(dirPath);
+  // 快速切换目录时，丢弃已经过期的请求结果，避免旧目录内容混入新目录。
+  if (normalized != currentDirPath) {
+    return;
+  }
+  currentDirEdit->setText(normalized);
+
+  treeView->setSortingEnabled(false);
+  treeView->clear();
+  for (const FileInfo_S &info : entries) {
+    createFileItem(treeView->invisibleRootItem(), info);
+  }
+  treeView->setSortingEnabled(true);
+  treeView->sortItems(treeView->header()->sortIndicatorSection(),
+                      treeView->header()->sortIndicatorOrder());
+}
+
+QTreeWidgetItem *FolderItemWidget::createFileItem(QTreeWidgetItem *parent,
+                                                  const FileInfo_S &info) {
+  if (!parent) {
+    return nullptr;
+  }
+  QTreeWidgetItem *item = new QTreeWidgetItem(parent);
+  item->setText(NameColumn, info.fileName);
+  item->setToolTip(NameColumn, info.filePath);
+  item->setIcon(NameColumn, iconForFile(info.fileType, info.targetFileType));
+  item->setText(SizeColumn, info.fileType == RemoteFileDirectory
+                                ? QStringLiteral("-")
+                                : formatFileSize(info.fileSize));
+  item->setText(LinkCountColumn, info.fileNum);
+  item->setText(TypeColumn, fileTypeText(info.fileType));
+  item->setText(PermissionColumn, info.permission.isEmpty()
+                                      ? QStringLiteral("-")
+                                      : info.permission);
+  item->setText(OwnerColumn, info.userOrGroup.isEmpty()
+                                 ? QStringLiteral("-")
+                                 : info.userOrGroup);
+  item->setText(PathColumn, info.filePath);
+  item->setText(ModifiedColumn, info.updateTime.isEmpty()
+                                    ? QStringLiteral("-")
+                                    : info.updateTime);
+  item->setData(NameColumn, Qt::UserRole + 1, QVariant::fromValue(info));
+  return item;
+}
+
+void FolderItemWidget::popMenu(const QPoint &position) {
+  QTreeWidgetItem *clicked = treeView->itemAt(position);
+  if (clicked && !clicked->isSelected()) {
+    treeView->clearSelection();
+    clicked->setSelected(true);
+    treeView->setCurrentItem(clicked);
+  }
+
+  const QList<QTreeWidgetItem *> items = treeView->selectedItems();
+  QMenu menu(treeView);
+
+  if (items.size() > 1) {
+    QAction *deleteAction = menu.addAction(tr("删除"));
+    connect(deleteAction, &QAction::triggered, this,
+            [this, items]() { deleteItems(items); });
+    menu.exec(QCursor::pos());
+    return;
+  }
+
+  if (items.isEmpty()) {
+    QAction *refreshAction = menu.addAction(tr("刷新"));
+    connect(refreshAction, &QAction::triggered, this,
+            &FolderItemWidget::refresh);
+    QAction *mkdirAction = menu.addAction(tr("新建文件夹"));
+    connect(mkdirAction, &QAction::triggered, this,
+            &FolderItemWidget::createFolder);
+    QAction *uploadAction = menu.addAction(tr("上传文件"));
+    connect(uploadAction, &QAction::triggered, this,
+            &FolderItemWidget::chooseFilesAndUpload);
+  } else {
+    QTreeWidgetItem *item = items.first();
+    const FileInfo_S info =
+        item->data(NameColumn, Qt::UserRole + 1).value<FileInfo_S>();
+
+    QAction *renameAction = menu.addAction(tr("重命名"));
+    connect(renameAction, &QAction::triggered, this,
+            &FolderItemWidget::renameSelected);
+
+    QAction *deleteAction = menu.addAction(tr("删除"));
+    connect(deleteAction, &QAction::triggered, this,
+            [this, items]() { deleteItems(items); });
+
+    const bool isDirectory =
+        info.fileType == RemoteFileDirectory ||
+        (info.fileType == RemoteFileSymlink &&
+         info.targetFileType == RemoteFileDirectory);
+    if (!isDirectory) {
+      QAction *downloadAction = menu.addAction(tr("下载"));
+      const QString remotePath = info.filePath;
+      connect(downloadAction, &QAction::triggered, this,
+              [this, remotePath]() { fileDownload(remotePath); });
+    }
+  }
+
+  menu.exec(QCursor::pos());
 }
 
 void FolderItemWidget::createFolder() {
-  confirmDialog->setTitleText("请输入文件名");
-  confirmDialog->setEditText("");
-  confirmDialog->setOkButtonName("新建");
+  confirmDialog->setTitleText(tr("请输入文件夹名"));
+  confirmDialog->setEditText(QString());
+  confirmDialog->setOkButtonName(tr("新建"));
   fileOption = FileOption::MKDIR;
   confirmDialog->show();
 }
 
-void FolderItemWidget::deleteQTreeWidgetItems(QList<QTreeWidgetItem *> items) {
-  QString content = "";
-  for (QTreeWidgetItem *item : items) {
-    FileInfo_S info = item->data(0, Qt::UserRole + 1).value<FileInfo_S>();
-    content += info.fileName + "\n";
+void FolderItemWidget::renameSelected() {
+  const QList<QTreeWidgetItem *> items = treeView->selectedItems();
+  if (items.size() != 1) {
+    return;
   }
-  int result = QMessageBox::warning(this, "资源删除提示", content + "是否删除",
-                                    QMessageBox::Yes | QMessageBox::No,
-                                    QMessageBox::Yes);
+  QTreeWidgetItem *item = items.first();
+  treeView->setCurrentItem(item);
+  const FileInfo_S info =
+      item->data(NameColumn, Qt::UserRole + 1).value<FileInfo_S>();
+  confirmDialog->setTitleText(tr("请输入文件名"));
+  confirmDialog->setEditText(info.fileName);
+  confirmDialog->setOkButtonName(tr("修改"));
+  fileOption = FileOption::RENAME;
+  confirmDialog->show();
+}
+
+void FolderItemWidget::deleteSelected() {
+  deleteItems(treeView->selectedItems());
+}
+
+void FolderItemWidget::deleteItems(
+    const QList<QTreeWidgetItem *> &items) {
+  if (items.isEmpty() || transferInProgress) {
+    return;
+  }
+
+  QStringList names;
+  bool hasDirectory = false;
+  for (QTreeWidgetItem *item : items) {
+    const FileInfo_S info =
+        item->data(NameColumn, Qt::UserRole + 1).value<FileInfo_S>();
+    names << info.fileName;
+    if (info.fileType == RemoteFileDirectory) {
+      hasDirectory = true;
+    }
+  }
+
+  QString message =
+      tr("确定要删除以下内容吗？\n\n%1").arg(names.join(QLatin1Char('\n')));
+  if (hasDirectory) {
+    message += tr("\n\n文件夹中的内容将被递归删除。");
+  }
+  const int result = QMessageBox::warning(
+      this, tr("删除确认"), message, QMessageBox::Yes | QMessageBox::No,
+      QMessageBox::No);
   if (result != QMessageBox::Yes) {
     return;
   }
+
+  int deletedCount = 0;
+  QStringList failedNames;
   for (QTreeWidgetItem *item : items) {
-    FileInfo_S info = item->data(0, Qt::UserRole + 1).value<FileInfo_S>();
-    QString path = item->text(6);
-    qDebug() << "删除 ==> " << path;
-    bool status = false;
-    if (info.fileType == 2) {
-      status = sftpClient->removeFile(path);
+    const FileInfo_S info =
+        item->data(NameColumn, Qt::UserRole + 1).value<FileInfo_S>();
+    bool succeeded = false;
+    if (info.fileType == RemoteFileDirectory) {
+      // reportError 为 false：批量删除时只汇总提示，避免弹出多个错误框。
+      succeeded = sftpClient->rmdir(info.filePath, false);
+    } else {
+      // 符号链接只删除链接本身，绝不递归目标目录。
+      succeeded = sftpClient->removeFile(info.filePath);
     }
-    if (info.fileType == 1) {
-      status = sftpClient->rmdir(path);
-    }
-    if (status) {
+
+    if (succeeded) {
+      ++deletedCount;
       delete item;
+    } else {
+      failedNames << info.fileName;
     }
+  }
+
+  if (!failedNames.isEmpty()) {
+    QMessageBox::warning(
+        this, tr("删除失败"),
+        tr("以下项目删除失败:\n%1").arg(failedNames.join(QLatin1Char('\n'))));
+  } else if (deletedCount > 1) {
+    QMessageBox::information(this, tr("提示"),
+                             tr("已删除 %1 项").arg(deletedCount));
+  }
+  refresh();
+}
+
+void FolderItemWidget::chooseFilesAndUpload() {
+  const QStringList files = QFileDialog::getOpenFileNames(
+      this, tr("选择文件"), QString(), tr("所有文件 (*)"), nullptr,
+      QFileDialog::DontUseNativeDialog);
+  enqueueUploads(files);
+}
+
+void FolderItemWidget::enqueueUploads(const QStringList &localPaths) {
+  QList<TransferTask> accepted;
+  QStringList skipped;
+  for (const QString &path : localPaths) {
+    const QFileInfo info(path);
+    if (!info.isFile()) {
+      skipped << info.fileName();
+      continue;
+    }
+    TransferTask task;
+    task.upload = true;
+    task.name = info.fileName();
+    task.localPath = info.absoluteFilePath();
+    task.remotePath = joinRemotePath(currentDirPath, info.fileName());
+    task.totalSize = info.size();
+    accepted.append(task);
+  }
+
+  // 空闲且队列里没有待传文件时才算“新一批”：清掉上一批记录。
+  // 已有排队文件时继续追加，不能把用户还没开始传的文件清掉。
+  if (!accepted.isEmpty() && !transferInProgress && !hasPendingTask()) {
+    clearTasks();
+  }
+  for (const TransferTask &task : accepted) {
+    appendTask(task);
+  }
+
+  if (!skipped.isEmpty()) {
+    QMessageBox::warning(
+        this, tr("提示"),
+        tr("只支持上传文件，以下项目已跳过:\n%1")
+            .arg(skipped.join(QLatin1Char('\n'))));
+  }
+
+  // 默认不自动开始：文件停在“等待中”，由“开始上传”按钮放行。
+  updateStartButton();
+}
+
+void FolderItemWidget::fileDownload(const QString &remotePath) {
+  if (transferInProgress) {
+    QMessageBox::information(this, tr("提示"), tr("正在传输文件，请稍候"));
+    return;
+  }
+  if (!sftpClient->isReady()) {
+    QMessageBox::warning(this, tr("下载失败"), tr("SFTP 会话未就绪"));
+    return;
+  }
+
+  QFileDialog dialog(this, tr("选择保存目录"));
+  dialog.setFileMode(QFileDialog::Directory);
+  dialog.setOption(QFileDialog::ShowDirsOnly, true);
+  if (dialog.exec() != QDialog::Accepted) {
+    return;
+  }
+  const QStringList selected = dialog.selectedFiles();
+  if (selected.isEmpty()) {
+    return;
+  }
+
+  const QString localPath =
+      QDir(selected.first()).filePath(QFileInfo(remotePath).fileName());
+  if (QFileInfo::exists(localPath)) {
+    const int result = QMessageBox::warning(
+        this, tr("警告"), tr("是否覆盖本地文件:\n%1").arg(localPath),
+        QMessageBox::No | QMessageBox::Yes, QMessageBox::No);
+    if (result != QMessageBox::Yes) {
+      return;
+    }
+  }
+
+  startDownload(remotePath, localPath);
+}
+
+void FolderItemWidget::startDownload(const QString &remotePath,
+                                     const QString &localPath) {
+  if (!transferInProgress && !hasPendingTask()) {
+    clearTasks();  // 新批次：清掉上一批记录
+  }
+  TransferTask task;
+  task.upload = false;
+  task.name = QFileInfo(remotePath).fileName();
+  task.remotePath = remotePath;
+  task.localPath = localPath;
+  task.totalSize = 0;  // 远端大小由第一次进度信号带回来
+  appendTask(task);
+  // 下载是明确的单击操作（还选过保存目录），不等“开始上传”，立即执行。
+  if (!transferInProgress) {
+    startTask(transferTasks.size() - 1);
+  }
+  updateStartButton();
+}
+
+bool FolderItemWidget::eventFilter(QObject *watched, QEvent *event) {
+  if (watched == treeView) {
+    if (event->type() == QEvent::KeyPress) {
+      QKeyEvent *keyEvent = static_cast<QKeyEvent *>(event);
+      switch (keyEvent->key()) {
+        case Qt::Key_F5:
+          refresh();
+          return true;
+        case Qt::Key_F2:
+          renameSelected();
+          return true;
+        case Qt::Key_Delete:
+          deleteSelected();
+          return true;
+        default:
+          break;
+      }
+    } else if (event->type() == QEvent::MouseButtonPress) {
+      QMouseEvent *mouseEvent = static_cast<QMouseEvent *>(event);
+      if (!treeView->itemAt(mouseEvent->pos())) {
+        treeView->clearSelection();
+        treeView->setCurrentItem(nullptr);
+      }
+    }
+  }
+  return QWidget::eventFilter(watched, event);
+}
+
+void FolderItemWidget::dragEnterEvent(QDragEnterEvent *event) {
+  if (event->mimeData()->hasUrls()) {
+    event->acceptProposedAction();
   }
 }
 
-void FolderItemWidget::jumpDir() {
-  QString currentDir = this->currentDirEdit->text().isEmpty()
-                           ? "/"
-                           : this->currentDirEdit->text();
-  this->setCurrentDirEdit(currentDir);
-  treeView->clear();
-  sftpClient->asyncOpendir(currentDirPath);
+void FolderItemWidget::dragMoveEvent(QDragMoveEvent *event) {
+  if (event->mimeData()->hasUrls()) {
+    event->acceptProposedAction();
+  }
 }
 
-bool FolderItemWidget::eventFilter(QObject *obj, QEvent *e) {
-  QMouseEvent *event = static_cast<QMouseEvent *>(e);
-  if (e->type() == QEvent::KeyPress && ((QKeyEvent *)e)->key() == Qt::Key_F5) {
-    treeView->clear();
-    sftpClient->asyncOpendir(currentDirPath);
-    return QWidget::eventFilter(obj, event);
+void FolderItemWidget::dropEvent(QDropEvent *event) {
+  const QMimeData *mimeData = event->mimeData();
+  if (!mimeData || !mimeData->hasUrls()) {
+    return;
   }
-  if (e->type() == QEvent::KeyPress && ((QKeyEvent *)e)->key() == Qt::Key_F2) {
-    QList<QTreeWidgetItem *> items = treeView->selectedItems();
-    if (items.size() == 1) {
-      QTreeWidgetItem *item = items.at(0);
-      QString filePath = item->text(6);
-      QFileInfo fileInfo(filePath);
-      confirmDialog->setTitleText("请输入文件名");
-      confirmDialog->setEditText(fileInfo.fileName());
-      confirmDialog->setOkButtonName("修改");
-      fileOption = FileOption::RENAME;
-      confirmDialog->show();
+
+  QStringList localFiles;
+  const QList<QUrl> urls = mimeData->urls();
+  for (const QUrl &url : urls) {
+    const QString localFile = url.toLocalFile();
+    if (!localFile.isEmpty()) {
+      localFiles << localFile;
     }
-    return QWidget::eventFilter(obj, event);
   }
-  if (e->type() == QEvent::KeyPress &&
-      ((QKeyEvent *)e)->key() == Qt::Key_Delete) {
-    QList<QTreeWidgetItem *> items = treeView->selectedItems();
-    if (!items.isEmpty()) {
-      deleteQTreeWidgetItems(items);
-    }
-    return QWidget::eventFilter(obj, event);
+  if (localFiles.isEmpty()) {
+    return;
   }
-  if (event == nullptr) {
-    return QWidget::eventFilter(obj, event);
-  }
-  QPoint point = event->pos();
-  QTreeWidgetItem *item = treeView->itemAt(point);
-  if (item == nullptr) {
-    treeView->setCurrentItem(NULL);
-  }
-  return QWidget::eventFilter(obj, event);
+
+  event->acceptProposedAction();
+  enqueueUploads(localFiles);
 }

@@ -1,47 +1,69 @@
 #ifndef VNCVIEWERWIDGET_H
 #define VNCVIEWERWIDGET_H
 
-#include <QGLShaderProgram>
+#include <QOpenGLBuffer>
+#include <QOpenGLFunctions>
+#include <QOpenGLShaderProgram>
 #include <QOpenGLWidget>
+#include <QRect>
+#include <QSize>
+#include <QString>
+#include <QVector>
 
 #include "connectinfo.h"
-#include "vncclient.h"
-class VncViewerWidget : public QOpenGLWidget {
+
+class VncClient;
+
+// GPU-accelerated RFB viewer: the remote frame lives in a single texture that
+// is only patched with the regions the server actually changed.
+class VncViewerWidget : public QOpenGLWidget, protected QOpenGLFunctions {
   Q_OBJECT
+
  public:
-  explicit VncViewerWidget(QWidget* parent, ConnectInfo info);
+  explicit VncViewerWidget(QWidget *parent, ConnectInfo info);
+  ~VncViewerWidget() override;
+
+ protected:
+  void initializeGL() override;
+  void paintGL() override;
+  void mouseMoveEvent(QMouseEvent *event) override;
+  void mousePressEvent(QMouseEvent *event) override;
+  void mouseReleaseEvent(QMouseEvent *event) override;
+  void wheelEvent(QWheelEvent *event) override;
+  void keyPressEvent(QKeyEvent *event) override;
+  void keyReleaseEvent(QKeyEvent *event) override;
+  void focusOutEvent(QFocusEvent *event) override;
+  bool eventFilter(QObject *watched, QEvent *event) override;
+
+ private slots:
+  void onScreenSizeChanged(int width, int height);
+  void onFrameRegion(const QRect &region);
+  void onConnectionFailed(const QString &message);
 
  private:
-  ConnectInfo info;
-  VncClient* client;
-  int buttonMask = 0;
+  QRect remoteRect() const;
+  QPoint mapToRemote(const QPoint &pos) const;
+  void ensureTexture();
+  void uploadPendingRegions();
+  void updateModifiers(Qt::KeyboardModifiers modifiers);
+  void releaseModifiers();
+  static bool isModifierKey(int key);
+  static quint32 keysymForEvent(QKeyEvent *event);
 
-  QGLShaderProgram program;  // shader程序
+  ConnectInfo info_;
+  VncClient *client_ = nullptr;
 
-  uint8_t* frameBuffer;
+  QOpenGLShaderProgram program_;
+  QOpenGLBuffer vertexBuffer_{QOpenGLBuffer::VertexBuffer};
+  GLuint texture_ = 0;
+  int textureWidth_ = 0;
+  int textureHeight_ = 0;
 
-  GLuint texture;
-
-  int width;
-
-  int height;
-
-  void initializeGL();
-
-  void paintGL();
-  //鼠标移动事件
-  void mouseMoveEvent(QMouseEvent* ev);
-  void mousePressEvent(QMouseEvent* event);
-  void mouseReleaseEvent(QMouseEvent* event);
-
-  void wheelEvent(QWheelEvent* event);
-
-  void keyPressEvent(QKeyEvent* event);
-  void keyReleaseEvent(QKeyEvent* event);
-
-  bool eventFilter(QObject* watched, QEvent* event);
-
- signals:
+  QSize remoteSize_;
+  QVector<QRect> pendingRegions_;
+  Qt::KeyboardModifiers modifiers_ = Qt::NoModifier;
+  int buttonMask_ = 0;
+  QString errorText_;
 };
 
 #endif  // VNCVIEWERWIDGET_H

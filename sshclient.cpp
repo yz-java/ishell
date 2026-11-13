@@ -1,11 +1,11 @@
 ﻿#include "sshclient.h"
-
+#include <thread>
 #ifdef Q_OS_UNIX
 #include <netinet/tcp.h>
 #endif
 
 #include <QHostInfo>
-#define POLL_TIMEOUT 1000
+#define POLL_TIMEOUT 50
 static int waitsocket(int socket_fd, LIBSSH2_SESSION *session) {
   struct timeval timeout;
   int rc;
@@ -51,13 +51,6 @@ SSHClient::SSHClient(QString hostName, QString port, QString username,
                      const QString password)
     : QThread() {
   this->hostName = hostName;
-  QHostInfo info = QHostInfo::fromName(hostName);
-  if (info.addresses().isEmpty()) {
-    fprintf(stderr, "Failed to resolve hostname\n");
-    return;
-  }
-  QString resolvedHost = info.addresses().first().toString();
-  this->hostaddr = inet_addr(resolvedHost.toUtf8().constData());
   this->port = htons(atoi(port.toUtf8().constData()));
   this->username = username;
   this->password = password;
@@ -71,13 +64,6 @@ SSHClient::SSHClient(QString hostName, QString port, QString username,
                      QString passPhrase)
     : QThread() {
   this->hostName = hostName;
-  QHostInfo info = QHostInfo::fromName(hostName);
-  if (info.addresses().isEmpty()) {
-    fprintf(stderr, "Failed to resolve hostname\n");
-    return;
-  }
-  QString resolvedHost = info.addresses().first().toString();
-  this->hostaddr = inet_addr(resolvedHost.toUtf8().constData());
   this->port = htons(atoi(port.toUtf8().constData()));
   this->username = username;
   this->publicKeyPath = publicKeyPath;
@@ -93,6 +79,18 @@ SSHClient::~SSHClient() { stop(); }
 
 bool SSHClient::connect() {
   qDebug() << "开始连接";
+  QHostAddress addr(hostName);
+  if (addr.isNull()) {
+    QHostInfo info = QHostInfo::fromName(hostName);
+    if (info.addresses().isEmpty()) {
+      emit errorMsg("无法解析主机地址!");
+      return false;
+    }
+    hostaddr =
+        inet_addr(info.addresses().first().toString().toUtf8().constData());
+  } else {
+    hostaddr = inet_addr(hostName.toUtf8().constData());
+  }
   sock = socket(AF_INET, SOCK_STREAM, 0);
   if (sock < 0) {
     emit errorMsg("Socket创建失败!");
@@ -185,13 +183,34 @@ bool SSHClient::userauth() {
     return false;
   }
 
-  if (rc) {
-    emit errorMsg(errMsg);
+  // if (rc) {
+  //   emit errorMsg(errMsg);
+  //   return false;
+  // }
+  if (rc != 0) {
+    char *errmsg = NULL;
+    int errmsg_len = 0;
+    // 获取错误码和错误信息（want_alloc 设为 0，省去 free 的麻烦）
+    int errcode = libssh2_session_last_error(session, &errmsg, &errmsg_len, 0);
+    printf("认证失败! 错误码: %d\n", errcode);
+    if (errmsg) {
+      printf("错误详情: %.*s\n", errmsg_len, errmsg);
+    }
+    QString msg(errmsg);
+    emit errorMsg(msg);
+    close_connect();
     return false;
   }
   emit authSuccess();
   qDebug() << "认证成功";
   return true;
+}
+
+void SSHClient::setTerminalType(const QString &termType) {
+  const QString trimmed = termType.trimmed();
+  QMutexLocker locker(&ioMutex_);
+  terminalType_ =
+      trimmed.isEmpty() ? QStringLiteral("xterm-256color") : trimmed;
 }
 
 bool SSHClient::open_channel() {
@@ -210,7 +229,13 @@ bool SSHClient::open_channel() {
     return false;
   }
 
-  while ((rc = libssh2_channel_request_pty(channel, "xterm")) ==
+  QString terminalType;
+  {
+    QMutexLocker locker(&ioMutex_);
+    terminalType = terminalType_;
+  }
+  const QByteArray termBytes = terminalType.toUtf8();
+  while ((rc = libssh2_channel_request_pty(channel, termBytes.constData())) ==
          LIBSSH2_ERROR_EAGAIN) {
     waitsocket(sock, session);
   }
@@ -219,9 +244,19 @@ bool SSHClient::open_channel() {
     stop();
     return false;
   }
-  if (pty_rows != 0 && pty_cols != 0) {
+  int sizeRows = pty_rows;
+  int sizeCols = pty_cols;
+  {
+    QMutexLocker locker(&ioMutex_);
+    if (hasPendingSize_) {
+      sizeRows = pendingRows_;
+      sizeCols = pendingCols_;
+      hasPendingSize_ = false;
+    }
+  }
+  if (sizeRows > 0 && sizeCols > 0) {
     while ((rc = libssh2_channel_request_pty_size(
-                channel, pty_cols, pty_rows)) == LIBSSH2_ERROR_EAGAIN) {
+                channel, sizeCols, sizeRows)) == LIBSSH2_ERROR_EAGAIN) {
       waitsocket(sock, session);
     }
   }
@@ -241,7 +276,13 @@ bool SSHClient::open_channel() {
 }
 
 void SSHClient::setChannelRequestPtySize(int row, int column) {
-  libssh2_channel_request_pty_size(channel, column, row);
+  if (row <= 0 || column <= 0) {
+    return;
+  }
+  QMutexLocker locker(&ioMutex_);
+  pendingRows_ = row;
+  pendingCols_ = column;
+  hasPendingSize_ = true;
 }
 
 void SSHClient::free_channel() {
@@ -270,13 +311,62 @@ void SSHClient::close_connect() {
   }
 }
 
-void SSHClient::exec(QString shell) {
-  //  qDebug() << "execCmd ThreadId is" << QThread::currentThreadId();
-  QByteArray data = shell.toUtf8();
-  int size = data.size();
-  //    libssh2_channel_write(channel, shell.toLocal8Bit(), size);
-  libssh2_channel_write_ex(channel, 0, data, size);
+void SSHClient::writeBytes(const QByteArray &bytes) {
+  if (bytes.isEmpty()) {
+    return;
+  }
+  QMutexLocker locker(&ioMutex_);
+  pendingWrite_.append(bytes);
 }
+
+void SSHClient::applyPendingIo() {
+  if (!channel) {
+    return;
+  }
+
+  int rows = 0;
+  int cols = 0;
+  bool haveSize = false;
+  {
+    QMutexLocker locker(&ioMutex_);
+    if (hasPendingSize_) {
+      rows = pendingRows_;
+      cols = pendingCols_;
+      hasPendingSize_ = false;
+      haveSize = true;
+    }
+  }
+
+  if (haveSize) {
+    qDebug() << "pty size ->" << cols << "x" << rows;
+    int rc = 0;
+    while ((rc = libssh2_channel_request_pty_size(channel, cols, rows)) ==
+           LIBSSH2_ERROR_EAGAIN) {
+      waitsocket(sock, session);
+    }
+  }
+
+  QByteArray data;
+  {
+    QMutexLocker locker(&ioMutex_);
+    data.swap(pendingWrite_);
+  }
+  int offset = 0;
+  while (offset < data.size()) {
+    const ssize_t written = libssh2_channel_write_ex(
+        channel, 0, data.constData() + offset, size_t(data.size() - offset));
+    if (written == LIBSSH2_ERROR_EAGAIN) {
+      waitsocket(sock, session);
+      continue;
+    }
+    if (written < 0) {
+      break;
+    }
+    offset += int(written);
+  }
+}
+
+void SSHClient::exec(QString shell) { writeBytes(shell.toUtf8()); }
 
 // 获取 UTF-8 字符的字节长度
 int utf8_char_length(unsigned char first_byte) {
@@ -320,7 +410,8 @@ void SSHClient::run() {
   QByteArray buf(READ_BUF_SIZE, 0);
   char leftover[8] = {0}; // 用于保存不完整的多字节字符
   int leftover_len = 0;
-  while (running.load()) {
+  while (true) {
+    applyPendingIo();
     int act = 0;
     int rc = libssh2_poll(fds, 2, POLL_TIMEOUT);
     if (rc < 1) {
@@ -338,6 +429,7 @@ void SSHClient::run() {
       if (length > 0) {
         // 计算实际数据长度
         int data_len = leftover_len + length;
+        emit channelDataBytes(QByteArray(buf.constData(), data_len));
         // 检查是否有不完整的UTF-8多字节字符
         // UTF-8编码规则：
         // 1字节字符: 0xxxxxxx
@@ -408,10 +500,14 @@ void SSHClient::run() {
 }
 
 void SSHClient::stop() {
-  running.store(false);
+#ifdef Q_OS_UNIX
+  shutdown(sock, SHUT_RDWR); // 主动唤醒 select/poll,避免等满超时
+#else
+  shutdown(sock, SD_BOTH);
+#endif
+  std::this_thread::sleep_for(std::chrono::milliseconds(200));
   free_channel();
   close_session();
   close_connect();
-  quit();
-  wait();
+  sock = 0;
 }

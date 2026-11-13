@@ -1,4 +1,4 @@
-QT       += core concurrent gui websockets webchannel webenginewidgets sql
+QT       += core concurrent gui sql opengl network
 
 greaterThan(QT_MAJOR_VERSION, 4): QT += widgets
 
@@ -25,8 +25,6 @@ SOURCES += \
     sftpdialog.cpp \
     sshclient.cpp \
     utils/aes.cpp \
-    webconsole.cpp \
-    websocketserver.cpp \
     welcome.cpp
 
 HEADERS += \
@@ -45,8 +43,6 @@ HEADERS += \
     sftpdialog.h \
     sshclient.h \
     utils/aes.h \
-    webconsole.h \
-    websocketserver.h \
     welcome.h
 
 FORMS += \
@@ -55,7 +51,6 @@ FORMS += \
     connectmanagerui.ui \
     mainwindow.ui \
     sftpdialog.ui \
-    webconsole.ui \
     welcome.ui
 
 # Default rules for deployment.
@@ -63,10 +58,7 @@ qnx: target.path = /tmp/$${TARGET}/bin
 else: unix:!android: target.path = /opt/$${TARGET}/bin
 !isEmpty(target.path): INSTALLS += target
 
-QTQUICK_COMPILER_SKIPPED_RESOURCES += html.qrc
-
 RESOURCES += \
-    html.qrc \
     icon.qrc
 
 unix:!macx: LIBS += -L$$PWD/Libs/ssh2/lib/  -lcrypto -lssl -lssh2

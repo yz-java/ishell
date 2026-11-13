@@ -1,167 +1,188 @@
 ﻿#include "sftpdialog.h"
 
-#include <QFileDialog>
-#include <QFileInfo>
-#include <QMenu>
+#ifdef WIN32
+#pragma execution_character_set("utf-8")
+#endif
+
+#include <QHBoxLayout>
 #include <QMessageBox>
+#include <QTreeWidget>
 #include <QTreeWidgetItem>
-#include <QtConcurrent>
 
-#include "components/confirmdialog.h"
-#include "fileinfo.h"
+#include "components/alertwindow.h"
+#include "components/folderitemwidget.h"
+#include "sftpclient.h"
 
-SftpDialog::SftpDialog(QWidget *parent, ConnectInfo connectInfo)
-    : QWidget(parent) {
+SftpDialog::SftpDialog(QWidget *parent, const ConnectInfo &info)
+    : QWidget(parent), connectInfo(info) {
   setAttribute(Qt::WA_DeleteOnClose);
-  this->connectInfo = connectInfo;
-
-  initUI();
+  initUi();
   sftpConnect();
 }
 
-void SftpDialog::initUI() {
-  hBoxLayout = new QHBoxLayout;
+SftpDialog::~SftpDialog() {
+  if (sftpClient) {
+    sftpClient->stop();
+    delete sftpClient;
+    sftpClient = nullptr;
+  }
+}
+
+void SftpDialog::initUi() {
+  hBoxLayout = new QHBoxLayout(this);
+
   treeView = new QTreeWidget(this);
-  treeView->setContextMenuPolicy(Qt::CustomContextMenu);
-  treeView->sortByColumn(0, Qt::SortOrder::AscendingOrder);
+  treeView->setColumnCount(1);
+  treeView->setHeaderLabels(QStringList() << tr("目录"));
   treeView->setItemsExpandable(true);
+  treeView->setColumnWidth(0, 220);
+
   QFont font;
   font.setPointSize(12);
   treeView->setFont(font);
+
   rootItem = new QTreeWidgetItem(treeView);
-  rootItem->setText(0, "/");
-  rootItem->setText(6, "/");
-  rootItem->setIcon(0, QIcon(":/icons/folder.png"));
+  rootItem->setText(0, QStringLiteral("/"));
+  rootItem->setIcon(0, QIcon(QStringLiteral(":/icons/folder.png")));
   rootItem->setExpanded(true);
+
+  FileInfo_S rootInfo;
+  rootInfo.fileName = QStringLiteral("/");
+  rootInfo.filePath = QStringLiteral("/");
+  rootInfo.fileType = RemoteFileDirectory;
+  rootItem->setData(0, Qt::UserRole + 1, QVariant::fromValue(rootInfo));
+  dirItems.insert(QStringLiteral("/"), rootItem);
+
   connect(treeView, &QTreeWidget::itemClicked, this,
-          [=](QTreeWidgetItem *item, int column) {
-            folderItemWidget->clearTreeWidget();
-            QString currentPath = item->text(6);
-            qDebug() << "打开路径：" << currentPath;
-            currentPath = currentPath.replace("//", "/");
-            folderItemWidget->setCurrentDirEdit(currentPath);
-            sftpClient->asyncOpendir(currentPath);
+          [this](QTreeWidgetItem *item, int) {
+            if (!item || !folderItemWidget) {
+              return;
+            }
+            const FileInfo_S info =
+                item->data(0, Qt::UserRole + 1).value<FileInfo_S>();
+            if (info.fileType == RemoteFileDirectory ||
+                (info.fileType == RemoteFileSymlink &&
+                 info.targetFileType == RemoteFileDirectory)) {
+              currentPath = info.filePath;
+              folderItemWidget->navigateTo(info.filePath);
+            }
           });
 
-  connect(treeView, &QTreeWidget::itemActivated,
-          [&](QTreeWidgetItem *item, int column) { qDebug() << "回车"; });
-
-  treeView->setColumnCount(1); // 设置列
-  treeView->hideColumn(6);
-  treeView->setHeaderLabels(QStringList() << "文件名");
-
   hBoxLayout->addWidget(treeView);
-  // folderItemWidget = new FolderItemWidget(this, sftpClient);
-  // hBoxLayout->addWidget(folderItemWidget);
-
-  // hBoxLayout->setStretch(1, 4);
+  hBoxLayout->setStretch(0, 1);
   setLayout(hBoxLayout);
 }
 
 void SftpDialog::sftpConnect() {
-  if (sftpClient) {
-    disconnect(sftpClient);
-    sftpClient->stop();
-    delete sftpClient;
-    sftpClient = NULL;
-  }
+  const QString previousDir =
+      folderItemWidget ? folderItemWidget->currentDir() : currentPath;
+
+  // 先销毁旧界面，避免其继续接收旧客户端排队中的信号。
   if (folderItemWidget) {
     hBoxLayout->removeWidget(folderItemWidget);
+    delete folderItemWidget;
+    folderItemWidget = nullptr;
+  }
+  if (sftpClient) {
+    sftpClient->stop();
+    delete sftpClient;
+    sftpClient = nullptr;
   }
 
-  sftpClient = new SFTPClient(connectInfo);
+  resetTree();
+  currentPath = previousDir;
 
+  sftpClient = new SFTPClient(connectInfo);
   folderItemWidget = new FolderItemWidget(this, sftpClient);
   hBoxLayout->addWidget(folderItemWidget);
   hBoxLayout->setStretch(1, 4);
 
-  qDebug() << "SftpDialog ThreadId is" << QThread::currentThreadId();
-  connect(sftpClient, &SFTPClient::disconnected, this, [=]() {
+  connect(sftpClient, &SFTPClient::disconnected, this, [this]() {
     AlertWindow *alertWindow = new AlertWindow(this, true);
-    alertWindow->setTitleText("错误提示");
-    alertWindow->setContentText("当前连接已断开\n是否重新连接");
-    alertWindow->setConfirmButtonText("重连");
+    alertWindow->setTitleText(tr("错误提示"));
+    alertWindow->setContentText(tr("当前连接已断开\n是否重新连接"));
+    alertWindow->setConfirmButtonText(tr("重连"));
+    alertWindow->setCancelButtonText(tr("关闭"));
     connect(alertWindow, &AlertWindow::confirmEvent, this,
-            [=]() { this->sftpConnect(); });
-    alertWindow->show();
-    this->installEventFilter(alertWindow);
-  });
-  connect(sftpClient, &SFTPClient::initSftpSessionSuccess, this, [=]() {
-    qDebug() << "initSftpSessionSuccess ThreadId is"
-             << QThread::currentThreadId();
-    folderItemWidget->setCurrentDirEdit(currentPath);
-    sftpClient->asyncOpendir(currentPath);
-  });
-  connect(sftpClient, &SFTPClient::errorMsg, this, [=](QString msg) {
-    AlertWindow *alertWindow = new AlertWindow(this, true);
-    alertWindow->setTitleText("错误提示");
-    alertWindow->setContentText(msg);
-    alertWindow->confirmButtonHide();
-    alertWindow->setCancelButtonText("关闭");
-    //    connect(alertWindow, &AlertWindow::cancelEvent, this,
-    //            [=]() { this->close(); });
+            [this]() { sftpConnect(); });
     alertWindow->show();
   });
+
+  connect(sftpClient, &SFTPClient::initSftpSessionSuccess, this, [this]() {
+    if (folderItemWidget) {
+      folderItemWidget->navigateTo(currentPath);
+    }
+  });
+
+  connect(sftpClient, &SFTPClient::errorMsg, this,
+          [this](const QString &message) {
+            AlertWindow *alertWindow = new AlertWindow(this, true);
+            alertWindow->setTitleText(tr("错误提示"));
+            alertWindow->setContentText(message);
+            alertWindow->confirmButtonHide();
+            alertWindow->setCancelButtonText(tr("关闭"));
+            alertWindow->show();
+          });
+
   connect(sftpClient, &SFTPClient::successMsg, this,
-          [=](QString msg) { QMessageBox::information(this, "提示", msg); });
-  connect(sftpClient, &SFTPClient::opendirEvent, this,
-          [=](QString currentPath) {
-            this->currentPath = currentPath;
-            if (currentPath == "/") {
-              refresh = true;
-              int count = rootItem->childCount();
-              for (int i = 0; i < count; i++) {
-                rootItem->removeChild(rootItem->takeChild(0));
-              }
-            } else {
-              refresh = false;
-            }
+          [this](const QString &message) {
+            QMessageBox::information(this, tr("提示"), message);
           });
-  connect(sftpClient, &SFTPClient::opendirInfoCallBack, this,
-          [=](QString currentPath, FileInfo_S info) {
-            if (!refresh) {
-              return;
-            }
-            if (info.fileName == "." || info.fileName == "..") {
-              return;
-            }
-            QTreeWidgetItem *item = new QTreeWidgetItem(rootItem);
-            item->setText(0, info.fileName);
-            item->setText(1, info.fileSize);
-            item->setText(2, info.fileNum);
 
-            if (info.fileType == 1) {
-              item->setIcon(0, QIcon(":/icons/folder.png"));
-              item->setText(3, "目录");
-            } else if (info.fileType == 2) {
-              item->setIcon(0, QIcon(":/icons/file.png"));
-              item->setText(3, "文件");
-            } else if (info.fileType == 3) {
-              item->setIcon(0, QIcon(":/icons/folder.png"));
-              item->setText(3, "符号链接");
-            }
-            item->setText(4, info.permission);
-            item->setText(5, info.userOrGroup);
+  connect(sftpClient, &SFTPClient::directoryLoaded, this,
+          &SftpDialog::addDirectoryItems);
 
-            item->setText(6, currentPath + "/" + info.fileName);
-            info.filePath = currentPath + "/" + info.fileName;
-            item->setData(0, Qt::UserRole + 1, QVariant::fromValue(info));
-
-            item->setText(7, info.updateTime);
-          });
   sftpClient->start();
 }
 
-void SftpDialog::treeWidgetItemRefresh(QTreeWidgetItem *item) {
-  int count = item->childCount();
-  for (int i = 0; i < count; i++) {
-    item->removeChild(item->takeChild(0));
-  }
-  QString currentPath = item->text(6);
-  item->setExpanded(true);
-  sftpClient->asyncOpendir(currentPath);
+void SftpDialog::resetTree() {
+  clearChildren(rootItem);
+  dirItems.clear();
+  dirItems.insert(QStringLiteral("/"), rootItem);
+  rootItem->setExpanded(true);
 }
 
-void SftpDialog::closeEvent(QCloseEvent *event) {}
+void SftpDialog::addDirectoryItems(const QString &dirPath,
+                                   const QList<FileInfo_S> &entries) {
+  QTreeWidgetItem *parentItem =
+      dirItems.value(normalizeRemotePath(dirPath), nullptr);
+  if (!parentItem) {
+    return;
+  }
 
-SftpDialog::~SftpDialog() { delete sftpClient; }
+  clearChildren(parentItem);
+  for (const FileInfo_S &info : entries) {
+    QTreeWidgetItem *item = FolderItemWidget::createFileItem(parentItem, info);
+    if (!item) {
+      continue;
+    }
+    if (info.fileType == RemoteFileDirectory ||
+        (info.fileType == RemoteFileSymlink &&
+         info.targetFileType == RemoteFileDirectory)) {
+      dirItems.insert(info.filePath, item);
+    }
+  }
+
+  if (parentItem == rootItem) {
+    parentItem->setExpanded(true);
+  }
+}
+
+void SftpDialog::clearChildren(QTreeWidgetItem *item) {
+  while (item->childCount() > 0) {
+    QTreeWidgetItem *child = item->takeChild(0);
+    removeFromIndex(child);
+    delete child;
+  }
+}
+
+void SftpDialog::removeFromIndex(QTreeWidgetItem *item) {
+  const FileInfo_S info =
+      item->data(0, Qt::UserRole + 1).value<FileInfo_S>();
+  if (!info.filePath.isEmpty()) {
+    dirItems.remove(info.filePath);
+  }
+  for (int i = 0; i < item->childCount(); ++i) {
+    removeFromIndex(item->child(i));
+  }
+}

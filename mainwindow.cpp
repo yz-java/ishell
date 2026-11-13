@@ -1,21 +1,25 @@
 ﻿#include "mainwindow.h"
 
+#include <QAction>
 #include <QDir>
 #include <QFile>
 #include <QHostInfo>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QMenu>
 #include <QProcess>
 #include <QPushButton>
 #include <QScreen>
+#include <QThread>
+
+#include <thread>
 
 #include "db/dbutil.h"
+#include "nativeconsole.h"
 #include "sftpdialog.h"
+#include "terminal/terminalsettingsdialog.h"
 #include "ui_mainwindow.h"
 #include "vncviewerwidget.h"
-#include "vncwebviewwdiget.h"
-#include "webconsole.h"
-#include "websocketserver.h"
 extern "C" {
 #ifdef XFREE_RDP
 //#include "xfreerdp/xfreerdp.h"
@@ -31,12 +35,6 @@ MainWindow::MainWindow(QWidget *parent)
   setWindowTitle("ishell");
   setWindowIcon(QIcon(":/logo.png"));
   qDebug() << "main ThreadId is" << QThread::currentThreadId();
-
-  QThread *t = new QThread;
-  auto wsServer = WebSocketServer::getInstance();
-  wsServer->moveToThread(t);
-  connect(t, &QThread::started, wsServer, &WebSocketServer::start);
-  t->start();
 
   setMinimumSize(800, 600);
   //  setMaximumSize(1280, 720);
@@ -54,15 +52,16 @@ void MainWindow::initUI() {
   connectManagerUI = new ConnectManagerUI(this);
 
   ui->tabWidget->setTabPosition(QTabWidget::North);
+  ui->tabWidget->setFocusPolicy(Qt::NoFocus);
   ui->tabWidget->insertTab(0, connectManagerUI, QIcon(":/icons/manager.png"),
                            "资产管理");
   ui->tabWidget->setTabToolTip(0, "资产管理");
 
   ui->tabWidget->setUsesScrollButtons(true);
-  ui->tabWidget->insertTab(1, new welcomewidget(this),
-                           QIcon(":/icons/welcome.png"), "欢迎页");
-  ui->tabWidget->setTabToolTip(1, "欢迎页");
-  this->ui->tabWidget->setTabsClosable(true);
+  //  ui->tabWidget->insertTab(1, new welcomewidget(this),
+  //                           QIcon(":/icons/welcome.png"), "欢迎页");
+  //  ui->tabWidget->setTabToolTip(1, "欢迎页");
+  ui->tabWidget->setTabsClosable(true);
   ui->tabWidget->setCurrentIndex(0);
   mainwindow = this;
   connect(connectManagerUI, SIGNAL(openSSHConnect(ConnectInfo)), this,
@@ -75,6 +74,13 @@ void MainWindow::initUI() {
           SLOT(openSFTPConnect(ConnectInfo)));
   connect(this, &MainWindow::alertErrorMessageBox, this,
           [=](QString msg) { QMessageBox::warning(this, "错误提示", msg); });
+
+  QMenu *settingsMenu = ui->menubar->addMenu(tr("设置(&S)"));
+  QAction *terminalFontAction = settingsMenu->addAction(tr("终端"));
+  connect(terminalFontAction, &QAction::triggered, this, [this]() {
+    TerminalSettingsDialog dialog(this);
+    dialog.exec();
+  });
 }
 
 void MainWindow::resizeEvent(QResizeEvent *) {
@@ -97,16 +103,11 @@ void MainWindow::on_tabWidget_tabCloseRequested(int index) {
   }
   QString type = ui->tabWidget->widget(index)->property("type").toString();
   if (type == "vnc") {
-#ifdef USE_NOVNC_CLIENT
-    VncWebViewWdiget *w = (VncWebViewWdiget *)ui->tabWidget->widget(index);
-    w->close();
-#else
     QWidget *w = ui->tabWidget->widget(index);
     w->close();
-#endif
   }
   if (type == "ssh") {
-    WebConsole *console = (WebConsole *)ui->tabWidget->widget(index);
+    NativeConsole *console = (NativeConsole *)ui->tabWidget->widget(index);
     console->close();
   }
 
@@ -120,8 +121,8 @@ void MainWindow::on_tabWidget_tabCloseRequested(int index) {
 
 void MainWindow::openSSHConnect(ConnectInfo connectInfo) {
   int count = ui->tabWidget->count();
-  ui->tabWidget->insertTab(count, new WebConsole(this, &connectInfo),
-                           QIcon(":/icons/console.png"),
+  QWidget *console = new NativeConsole(this, &connectInfo);
+  ui->tabWidget->insertTab(count, console, QIcon(":/icons/console.png"),
                            connectInfo.name + "-ssh");
 
   ui->tabWidget->setTabToolTip(count, connectInfo.hostName);
@@ -140,22 +141,19 @@ void MainWindow::openVNCConnect(ConnectInfo connectInfo) {
     return;
   }
   int count = ui->tabWidget->count();
-#ifdef USE_NOVNC_CLIENT
-  ui->tabWidget->insertTab(count, new VncWebViewWdiget(this, connectInfo),
-                           QIcon(":/icons/desktop.png"),
-                           connectInfo.name + "-vnc");
-#else
-  QWidget *w = new QWidget();
+  QWidget *w = new QWidget(ui->tabWidget);
+  w->setStyleSheet("background-color: rgb(51, 51, 51);");
   QHBoxLayout *centralLayout = new QHBoxLayout(w);
-  centralLayout->setAlignment(Qt::AlignCenter);
-  centralLayout->setMargin(0);
+  centralLayout->setContentsMargins(0, 0, 0, 0);
+  centralLayout->setSpacing(0);
   VncViewerWidget *viewerWidget = new VncViewerWidget(w, connectInfo);
+  viewerWidget->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
   centralLayout->addWidget(viewerWidget);
   w->setLayout(centralLayout);
   w->installEventFilter(viewerWidget);
   ui->tabWidget->insertTab(count, w, QIcon(":/icons/desktop.png"),
                            connectInfo.name + "-vnc");
-#endif
+  viewerWidget->setFocus();
   ui->tabWidget->setTabToolTip(count, connectInfo.hostName);
   ui->tabWidget->setCurrentIndex(count);
   ui->tabWidget->widget(count)->setProperty("type", "vnc");
@@ -170,11 +168,11 @@ void MainWindow::openRDPConnect(ConnectInfo connectInfo) {
   std::thread t([=]() {
     QHostInfo info = QHostInfo::fromName(connectInfo.hostName);
     QString hostName = info.addresses().first().toString();
-    string host_name = hostName.toStdString();
+    std::string host_name = hostName.toStdString();
     char *host = (char *)host_name.data();
-    string userName = connectInfo.rdpUserName.toStdString();
+    std::string userName = connectInfo.rdpUserName.toStdString();
     char *un = (char *)userName.data();
-    string password = connectInfo.rdpPassword.toStdString();
+    std::string password = connectInfo.rdpPassword.toStdString();
     char *pwd = (char *)password.data();
     int port = connectInfo.rdpPort;
 #ifdef XFREE_RDP

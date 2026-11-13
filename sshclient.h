@@ -10,7 +10,9 @@
 #include <string.h>
 #include <sys/types.h>
 
+#include <QByteArray>
 #include <QDebug>
+#include <QMutex>
 #include <QString>
 #include <QThread>
 #include <iostream>
@@ -38,7 +40,9 @@ public:
 
   ~SSHClient();
 
-  std::atomic<bool> running{true};
+  // TERM value sent in the pty request. Call before start() so the session
+  // thread observes the value when it opens the channel.
+  void setTerminalType(const QString &termType);
 
   int pty_rows = 0;
 
@@ -52,8 +56,6 @@ public:
 
   bool open_channel();
 
-  void setChannelRequestPtySize(int row, int column);
-
   void free_channel();
 
   void close_session();
@@ -63,6 +65,14 @@ public:
   void stop();
 
   void exec(QString shell);
+
+  // Raw byte path for the native terminal widget (no UTF-8 re-encoding).
+  // Thread-safe: the data is queued and written from the session thread.
+  void writeBytes(const QByteArray &bytes);
+
+  // Thread-safe: the request is queued and applied from the session thread,
+  // so it works even before the channel exists (applied when it opens).
+  void setChannelRequestPtySize(int row, int column);
 
 private:
   int sock = 0;
@@ -85,11 +95,19 @@ private:
 
   int authType = 1;
 
+  QString terminalType_ = QStringLiteral("xterm-256color");
+
   struct sockaddr_in sin;
 
   LIBSSH2_SESSION *session = NULL;
 
   LIBSSH2_CHANNEL *channel = NULL;
+
+  QMutex ioMutex_;
+  QByteArray pendingWrite_;
+  bool hasPendingSize_ = false;
+  int pendingRows_ = 0;
+  int pendingCols_ = 0;
 
   /* For select on stdin */
   fd_set set;
@@ -98,9 +116,14 @@ private:
 
   void run() override;
 
+  // Session-thread only: flush queued pty-size changes and writes.
+  void applyPendingIo();
+
 signals:
   void errorMsg(QString errMsg);
   void readChannelData(QString data);
+  // Raw pty output, including bytes that are not valid UTF-8 yet.
+  void channelDataBytes(const QByteArray &data);
   void connectSuccess();
   void disconnected();
   void authSuccess();

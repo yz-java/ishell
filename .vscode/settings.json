@@ -57,6 +57,18 @@
         "typeinfo": "cpp",
         "freerdp_icon_256px.h": "c",
         "xf_client.h": "c",
-        "xfreerdp.h": "c"
-    }
+        "xfreerdp.h": "c",
+        "qhostinfo": "cpp",
+        "qtconcurrent": "cpp",
+        "qfileinfo": "cpp",
+        "qmenu": "cpp",
+        "qmessagebox": "cpp",
+        "qtreewidgetitem": "cpp",
+        "qhboxlayout": "cpp",
+        "qwheelevent": "cpp"
+    },
+    "cmake.configureArgs": [
+        "-DQT_DIR=/home/yangzhao/data/Qt5.12.12/5.12.12/gcc_64/lib/cmake/Qt5",
+        "-DQt5_DIR=/home/yangzhao/data/Qt5.12.12/5.12.12/gcc_64/lib/cmake/Qt5",
+    ]
 }

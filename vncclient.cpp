@@ -1,199 +1,259 @@
 #include "vncclient.h"
 
 #include <QDebug>
-#include <QEventLoop>
-#include <QTimer>
-#include <thread>
 
-static rfbBool resize(rfbClient *client) {
-  int width = client->width, height = client->height,
-      depth = client->format.bitsPerPixel;
+#include <cstdlib>
+#include <cstring>
 
-  client->updateRect.x = client->updateRect.y = 0;
-  client->updateRect.w = width;
-  client->updateRect.h = height;
-  VncClient *c = (VncClient *)rfbClientGetClientData(client, 0);
-  //  client->width = sdl->pitch / (depth / 8);
-  c->colorDepth = depth;
-  c->screenSizeEvent(width, height);
-  //  switch (depth) {
-  //    case 8:
-  //      client->format.depth = 8;
-  //      client->format.bitsPerPixel = 8;
-  //      client->format.redShift = 0;
-  //      client->format.greenShift = 3;
-  //      client->format.blueShift = 6;
-  //      client->format.redMax = 7;
-  //      client->format.greenMax = 7;
-  //      client->format.blueMax = 3;
-  //      break;
-  //    case 16:
-  //      client->format.depth = 16;
-  //      client->format.bitsPerPixel = 16;
-  //      client->format.redShift = 11;
-  //      client->format.greenShift = 5;
-  //      client->format.blueShift = 0;
-  //      client->format.redMax = 0x1f;
-  //      client->format.greenMax = 0x3f;
-  //      client->format.blueMax = 0x1f;
-  //      break;
-  //    case 32:
-  //    default:
-  //      client->format.depth = 24;
-  //      client->format.bitsPerPixel = 32;
-  //      client->format.redShift = 0;
-  //      client->format.greenShift = 8;
-  //      client->format.blueShift = 16;
-  //      client->format.redMax = 0xff;
-  //      client->format.greenMax = 0xff;
-  //      client->format.blueMax = 0xff;
-  //  }
+namespace {
 
-  if (c->frameBuffer) {
-    delete[] c->frameBuffer;
-  }
-  const int size = width * height * (depth / 8);
-  c->frameBuffer = new uint8_t[size];
-  memset(c->frameBuffer, '\0', size);
-  client->frameBuffer = c->frameBuffer;
+const int kPollTimeoutUsec = 20000;  // 20 ms: input latency vs. idle wake-ups
+const int kConnectTimeoutSec = 3;
 
-  //  SetFormatAndEncodings(client);
-  return TRUE;
+void *const kClientDataTag = const_cast<void *>(static_cast<const void *>(&kPollTimeoutUsec));
+
+VncClient *clientOf(rfbClient *client) {
+  return static_cast<VncClient *>(rfbClientGetClientData(client, kClientDataTag));
 }
 
-static void update(rfbClient *cl, int x, int y, int w, int h) {
-  VncClient *c = (VncClient *)rfbClientGetClientData(cl, 0);
-  Q_ASSERT(c);
+}  // namespace
 
-  //  if (cl->format.redShift == 16) {
-  //    const int width = cl->width, height = cl->height;
-  //    QImage img;
-  //    switch (c->colorDepth) {
-  //      case 8:
-  //        img = QImage(cl->frameBuffer, width, height,
-  //        QImage::Format_Indexed8); break;
-  //      case 16:
-  //        img = QImage(cl->frameBuffer, width, height, QImage::Format_RGB16);
-  //        break;
-  //      case 32:
-  //        img = QImage(cl->frameBuffer, width, height, QImage::Format_RGB32);
-  //        break;
-  //    }
+VncClient::VncClient(QString hostName, int port, QString password, QObject *parent)
+    : QThread(parent),
+      hostName_(std::move(hostName)),
+      port_(port),
+      password_(std::move(password)) {}
 
-  //    img = img.rgbSwapped();
-  //    c->updateImageEvent(img, x, y, w, h);
-  //  } else {
-  //    c->frameUpdateEvent(cl->frameBuffer, x, y, w, h);
-  //  }
-  c->frameUpdateEvent(cl->frameBuffer, x, y, w, h);
+VncClient::~VncClient() {
+  stop();
+  wait(3000);
 }
 
-static void kbd_leds(rfbClient *cl, int value, int pad) {
-  /* note: pad is for future expansion 0=unused */
-  fprintf(stderr, "Led State= 0x%02X\n", value);
-  fflush(stderr);
+void VncClient::startSession() {
+  if (isRunning()) {
+    return;
+  }
+  running_ = true;
+  start();
 }
 
-VncClient::VncClient(QString hostName, int port, QString password) : QThread() {
-  this->hostName = hostName;
-  this->port = port;
-  this->password = password;
+void VncClient::stop() {
+  running_ = false;
+  if (isRunning()) {
+    wait(static_cast<unsigned long>(kConnectTimeoutSec * 1000 + 2000));
+  }
 }
 
-void VncClient::close() {
-  running.store(false);
-  QEventLoop loop;
-  QTimer::singleShot(1000, &loop, SLOT(quit()));
-  loop.exec();
-  if (cl) {
-    rfbClientCleanup(cl);
+QSize VncClient::framebufferSize() const {
+  QMutexLocker locker(&mutex_);
+  return framebufferSize_;
+}
+
+void VncClient::withFramebuffer(
+    const std::function<void(const uint8_t *, int, int)> &fn) {
+  QMutexLocker locker(&mutex_);
+  if (frame_.isEmpty() || framebufferSize_.isEmpty()) {
+    return;
   }
-  if (m_vncThread != nullptr && m_vncThread->joinable()) {
-    m_vncThread->join();
-  }
-  quit();
-  wait();
-  if (frameBuffer) {
-    delete[] frameBuffer;
-    frameBuffer = NULL;
-  }
+  fn(frame_.constData(), framebufferSize_.width(), framebufferSize_.height());
 }
 
 void VncClient::sendPointerEvent(int x, int y, int buttonMask) {
-  SendPointerEvent(cl, x, y, buttonMask);
+  InputEvent event;
+  event.type = InputEvent::Pointer;
+  event.x = x;
+  event.y = y;
+  event.buttons = buttonMask;
+
+  QMutexLocker locker(&mutex_);
+  inputQueue_.append(event);
 }
 
-void VncClient::sendKeyEvent(int key, bool upOrDown) {
-  SendKeyEvent(cl, key, upOrDown);
+void VncClient::sendKeyEvent(quint32 keysym, bool down) {
+  InputEvent event;
+  event.type = InputEvent::Key;
+  event.keysym = keysym;
+  event.down = down;
+
+  QMutexLocker locker(&mutex_);
+  inputQueue_.append(event);
 }
 
-static void text_chat(rfbClient *cl, int value, char *text) {
-  switch (value) {
-  case (int)rfbTextChatOpen:
-    fprintf(stderr, "TextChat: We should open a textchat window!\n");
-    TextChatOpen(cl);
-    break;
-  case (int)rfbTextChatClose:
-    fprintf(stderr, "TextChat: We should close our window!\n");
-    break;
-  case (int)rfbTextChatFinished:
-    fprintf(stderr, "TextChat: We should close our window!\n");
-    break;
-  default:
-    fprintf(stderr, "TextChat: Received \"%s\"\n", text);
-    break;
+void VncClient::drainInputQueue() {
+  QVector<InputEvent> events;
+  {
+    QMutexLocker locker(&mutex_);
+    events.swap(inputQueue_);
   }
-  fflush(stderr);
+  if (!client_) {
+    return;
+  }
+  for (const InputEvent &event : events) {
+    if (event.type == InputEvent::Pointer) {
+      SendPointerEvent(client_, event.x, event.y, event.buttons);
+    } else {
+      SendKeyEvent(client_, event.keysym, event.down ? TRUE : FALSE);
+    }
+  }
 }
 
-static void got_selection_latin1(rfbClient *cl, const char *text, int len) {
-  rfbClientLog("received latin1 clipboard text '%s'\n", text);
-}
+void VncClient::configure(rfbClient *client) {
+  // Ask for a format we can hand to OpenGL directly: 32 bpp, 24 bit colour,
+  // bytes in R,G,B,0 order (redShift 0 on little endian).
+  client->format.bitsPerPixel = 32;
+  client->format.depth = 24;
+  client->format.bigEndian = FALSE;
+  client->format.trueColour = TRUE;
+  client->format.redShift = 0;
+  client->format.redMax = 255;
+  client->format.greenShift = 8;
+  client->format.greenMax = 255;
+  client->format.blueShift = 16;
+  client->format.blueMax = 255;
 
-static char *ReadPassword(rfbClient *cl) {
-  VncClient *c = (VncClient *)rfbClientGetClientData(cl, 0);
-  char *password = (char *)malloc(c->password.size());
-  memset(password, 0, c->password.size());
-  memcpy(password, c->password.toLocal8Bit(), c->password.size());
-  return password;
+  client->appData.compressLevel = 6;
+  client->appData.qualityLevel = 8;
+  client->appData.enableJPEG = TRUE;
+  client->appData.useRemoteCursor = FALSE;
+  client->appData.viewOnly = FALSE;
 }
 
 void VncClient::run() {
-  /* 16-bit: cl=rfbGetClient(5,3,2); */
-  cl = rfbGetClient(8, 3, 4);
-  cl->MallocFrameBuffer = resize;
-  cl->canHandleNewFBSize = TRUE;
-  cl->GotFrameBufferUpdate = update;
-  cl->HandleKeyboardLedState = kbd_leds;
-  cl->HandleTextChat = text_chat;
-  cl->GotXCutText = got_selection_latin1;
-  rfbClientSetClientData(cl, 0, this);
-  cl->GetPassword = ReadPassword;
-  //    cl->listenPort = port;
-  //    cl->listen6Port = port;
-  cl->serverPort = port;
-  char *host_name = (char *)malloc(hostName.size());
-  memset(host_name, '\0', hostName.size());
-  memcpy(host_name, hostName.toLocal8Bit().data(), hostName.size());
-  cl->serverHost = host_name;
-  cl->connectTimeout = 5;
-
-  if (!rfbInitClient(cl, 0, NULL)) {
+  client_ = rfbGetClient(8, 3, 4);  // 8 bits/sample, 3 samples, 4 bytes/pixel
+  if (!client_) {
+    emit connectionFailed(tr("无法创建 VNC 客户端"));
+    running_ = false;
     return;
   }
-  m_vncThread = new std::thread([=]() {
-    int i = 0;
-    while (running.load()) {
-      i = WaitForMessage(cl, 500);
-      if (i < 0) {
-        break;
-      }
-      if (i)
-        if (!HandleRFBServerMessage(cl)) {
-          break;
-        }
+
+  configure(client_);
+
+  client_->MallocFrameBuffer = [](rfbClient *client) -> rfbBool {
+    VncClient *self = clientOf(client);
+    if (!self) {
+      return FALSE;
     }
-    qDebug() << "VncClient::run() exit";
-  });
-  exec();
+    const size_t bytes = size_t(client->width) * size_t(client->height) * 4;
+    uint8_t *buffer = static_cast<uint8_t *>(std::malloc(bytes));
+    if (!buffer) {
+      return FALSE;
+    }
+    std::memset(buffer, 0, bytes);
+    {
+      QMutexLocker locker(&self->mutex_);
+      client->frameBuffer = buffer;
+      self->framebufferSize_ = QSize(client->width, client->height);
+      self->frame_.fill(0, int(bytes));
+    }
+    emit self->screenSizeChanged(client->width, client->height);
+    return TRUE;
+  };
+
+  client_->GotFrameBufferUpdate = [](rfbClient *client, int x, int y, int w,
+                                     int h) {
+    VncClient *self = clientOf(client);
+    if (!self || !client->frameBuffer || w <= 0 || h <= 0) {
+      return;
+    }
+    const int width = client->width;
+    const int height = client->height;
+    QRect dirtyRegion;
+    {
+      QMutexLocker locker(&self->mutex_);
+      const size_t expected = size_t(width) * size_t(height) * 4;
+      if (self->frame_.size() != expected) {
+        self->frame_.fill(0, int(expected));
+        self->framebufferSize_ = QSize(width, height);
+      }
+      // Clamp the dirty rectangle to the framebuffer before copying.
+      const int left = qBound(0, x, width);
+      const int top = qBound(0, y, height);
+      const int right = qBound(left, x + w, width);
+      const int bottom = qBound(top, y + h, height);
+      if (right <= left || bottom <= top) {
+        return;
+      }
+      const size_t rowBytes = size_t(right - left) * 4;
+      for (int row = top; row < bottom; ++row) {
+        const size_t offset = size_t(row) * size_t(width) * 4 + size_t(left) * 4;
+        std::memcpy(self->frame_.data() + offset, client->frameBuffer + offset,
+                    rowBytes);
+      }
+      dirtyRegion = QRect(left, top, right - left, bottom - top);
+    }
+    if (!dirtyRegion.isEmpty()) {
+      emit self->frameRegionUpdated(dirtyRegion);
+    }
+  };
+
+  client_->GotXCutText = [](rfbClient *client, const char *text, int length) {
+    VncClient *self = clientOf(client);
+    if (!self || !text || length <= 0) {
+      return;
+    }
+    emit self->clipboardTextReceived(QString::fromLatin1(text, length));
+  };
+
+  client_->GetPassword = [](rfbClient *client) -> char * {
+    VncClient *self = clientOf(client);
+    if (!self) {
+      return nullptr;
+    }
+    const QByteArray password = self->password_.toLocal8Bit();
+    return ::strdup(password.constData());
+  };
+
+  client_->HandleKeyboardLedState = [](rfbClient *, int, int) {};
+
+  rfbClientSetClientData(client_, kClientDataTag, this);
+
+  client_->serverHost = ::strdup(hostName_.toLocal8Bit().constData());
+  client_->serverPort = port_;
+  client_->connectTimeout = kConnectTimeoutSec;
+
+  if (!rfbInitClient(client_, nullptr, nullptr)) {
+    // rfbInitClient() cleans the client up itself on failure.
+    client_ = nullptr;
+    running_ = false;
+    {
+      QMutexLocker locker(&mutex_);
+      frame_.clear();
+      framebufferSize_ = QSize();
+    }
+    emit connectionFailed(tr("VNC 连接失败：%1:%2").arg(hostName_).arg(port_));
+    return;
+  }
+
+  emit connected();
+
+  while (running_) {
+    drainInputQueue();
+
+    const int ready = WaitForMessage(client_, kPollTimeoutUsec);
+    if (ready < 0) {
+      break;
+    }
+    if (ready > 0 && !HandleRFBServerMessage(client_)) {
+      break;
+    }
+  }
+
+  teardown();
+}
+
+void VncClient::teardown() {
+  uint8_t *framebuffer = nullptr;
+  if (client_) {
+    framebuffer = client_->frameBuffer;
+    rfbClientCleanup(client_);
+    client_ = nullptr;
+  }
+  // rfbClientCleanup() does not own the frame buffer.
+  std::free(framebuffer);
+
+  QMutexLocker locker(&mutex_);
+  frame_.clear();
+  framebufferSize_ = QSize();
+  inputQueue_.clear();
+  running_ = false;
 }
