@@ -1,12 +1,18 @@
 #include "nativeconsole.h"
 
+#include <QAction>
 #include <QCloseEvent>
 #include <QDebug>
+#include <QLabel>
 #include <QPointer>
 #include <QResizeEvent>
+#include <QSplitter>
+#include <QToolBar>
+#include <QVBoxLayout>
 
 #include "components/connectionstatusoverlay.h"
 #include "sshclient.h"
+#include "sshfilepanel.h"
 #include "terminal/terminalsettings.h"
 #include "terminal/termwidget.h"
 
@@ -15,8 +21,41 @@ NativeConsole::NativeConsole(QWidget *parent, ConnectInfo *info)
   setAttribute(Qt::WA_DeleteOnClose);
   setProperty("type", "ssh");
 
-  terminal_ = new TerminalWidget(this);
-  terminal_->setGeometry(rect());
+  QVBoxLayout *rootLayout = new QVBoxLayout(this);
+  rootLayout->setContentsMargins(0, 0, 0, 0);
+  rootLayout->setSpacing(0);
+
+  QToolBar *toolBar = new QToolBar(this);
+  toolBar->setObjectName(QStringLiteral("sessionToolBar"));
+  toolBar->setMovable(false);
+  toolBar->setFloatable(false);
+  toolBar->setIconSize(QSize(18, 18));
+  toolBar->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+
+  filesAction_ = toolBar->addAction(QIcon(QStringLiteral(":/icons/folder.png")),
+                                    tr("文件管理"));
+  filesAction_->setCheckable(true);
+  filesAction_->setToolTip(tr("在当前 SSH 会话中显示/隐藏文件管理"));
+  connect(filesAction_, &QAction::toggled, this,
+          [this](bool checked) { setFilePanelVisible(checked); });
+
+  QWidget *toolBarSpacer = new QWidget(toolBar);
+  toolBarSpacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+  toolBar->addWidget(toolBarSpacer);
+
+  QLabel *hostLabel = new QLabel(connectionLabel(), toolBar);
+  hostLabel->setObjectName(QStringLiteral("sessionHostLabel"));
+  hostLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+  toolBar->addWidget(hostLabel);
+
+  rootLayout->addWidget(toolBar);
+
+  splitter_ = new QSplitter(Qt::Horizontal, this);
+  splitter_->setObjectName(QStringLiteral("sshSplitter"));
+  splitter_->setChildrenCollapsible(false);
+  splitter_->setHandleWidth(1);
+
+  terminal_ = new TerminalWidget(splitter_);
   terminal_->setTerminalFont(TerminalSettings::instance()->font());
   terminal_->setScrollbackLimit(TerminalSettings::instance()->scrollbackLines());
   terminal_->setColorScheme(TerminalSettings::instance()->foregroundColor(),
@@ -53,6 +92,11 @@ NativeConsole::NativeConsole(QWidget *parent, ConnectInfo *info)
   connect(terminal_, &TerminalWidget::titleChanged, this,
           [this](const QString &title) { setWindowTitle(title); });
 
+  splitter_->addWidget(terminal_);
+  splitter_->setStretchFactor(0, 1);
+  splitter_->setStretchFactor(1, 0);
+  rootLayout->addWidget(splitter_, 1);
+
   statusOverlay_ = new ConnectionStatusOverlay(this);
   statusOverlay_->setGeometry(rect());
   statusOverlay_->raise();
@@ -69,9 +113,6 @@ NativeConsole::~NativeConsole() { stopSession(); }
 
 void NativeConsole::resizeEvent(QResizeEvent *event) {
   QWidget::resizeEvent(event);
-  if (terminal_) {
-    terminal_->setGeometry(rect());
-  }
   if (statusOverlay_) {
     statusOverlay_->setGeometry(rect());
   }
@@ -106,6 +147,41 @@ void NativeConsole::stopSession() {
   client->stop();
   client->wait(2000);
   delete client;
+}
+
+void NativeConsole::setFilePanelVisible(bool visible) {
+  if (!splitter_) {
+    return;
+  }
+  if (visible) {
+    if (!filePanel_) {
+      filePanel_ = new SshFilePanel(connectInfo_, splitter_);
+      filePanel_->setMaximumWidth(900);
+      splitter_->addWidget(filePanel_);
+      connect(filePanel_, &SshFilePanel::closeRequested, this, [this]() {
+        if (filesAction_) {
+          filesAction_->setChecked(false);
+        }
+      });
+    }
+    filePanel_->show();
+    filePanel_->ensureConnected();
+    const int total = splitter_->width() > 0 ? splitter_->width() : width();
+    int panelWidth = 480;
+    if (total >= 1000) {
+      panelWidth = 520;
+    } else if (total < 800) {
+      panelWidth = qMax(400, total / 2);
+    }
+    splitter_->setSizes(QList<int>()
+                        << qMax(200, total - panelWidth) << panelWidth);
+    filePanel_->setFocus();
+  } else if (filePanel_) {
+    filePanel_->hide();
+    if (terminal_) {
+      terminal_->setFocus();
+    }
+  }
 }
 
 void NativeConsole::startSession() {

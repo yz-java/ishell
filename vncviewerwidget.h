@@ -10,6 +10,8 @@
 #include <QString>
 #include <QVector>
 
+#include <memory>
+
 #include "connectinfo.h"
 
 class VncClient;
@@ -33,6 +35,8 @@ class VncViewerWidget : public QOpenGLWidget, protected QOpenGLFunctions {
   void keyPressEvent(QKeyEvent *event) override;
   void keyReleaseEvent(QKeyEvent *event) override;
   void focusOutEvent(QFocusEvent *event) override;
+  // Tab/Shift+Tab belong to the remote desktop, not Qt's focus chain.
+  bool focusNextPrevChild(bool next) override;
   bool eventFilter(QObject *watched, QEvent *event) override;
 
  private slots:
@@ -43,6 +47,7 @@ class VncViewerWidget : public QOpenGLWidget, protected QOpenGLFunctions {
  private:
   QRect remoteRect() const;
   QPoint mapToRemote(const QPoint &pos) const;
+  void cleanupGL();
   void ensureTexture();
   void uploadPendingRegions();
   void updateModifiers(Qt::KeyboardModifiers modifiers);
@@ -53,8 +58,8 @@ class VncViewerWidget : public QOpenGLWidget, protected QOpenGLFunctions {
   ConnectInfo info_;
   VncClient *client_ = nullptr;
 
-  QOpenGLShaderProgram program_;
-  QOpenGLBuffer vertexBuffer_{QOpenGLBuffer::VertexBuffer};
+  std::unique_ptr<QOpenGLShaderProgram> program_;
+  std::unique_ptr<QOpenGLBuffer> vertexBuffer_;
   GLuint texture_ = 0;
   int textureWidth_ = 0;
   int textureHeight_ = 0;

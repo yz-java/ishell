@@ -84,6 +84,10 @@ class TerminalWidget : public QWidget {
   QVariant inputMethodQuery(Qt::InputMethodQuery query) const override;
   void focusInEvent(QFocusEvent *event) override;
   void focusOutEvent(QFocusEvent *event) override;
+  // Tab/Shift+Tab must reach the shell (completion / backtab), not Qt's
+  // focus chain. Returning false makes QWidget::event fall through to
+  // keyPressEvent instead of moving focus to the sidebar/toolbar.
+  bool focusNextPrevChild(bool next) override;
   void mousePressEvent(QMouseEvent *event) override;
   void mouseMoveEvent(QMouseEvent *event) override;
   void mouseReleaseEvent(QMouseEvent *event) override;

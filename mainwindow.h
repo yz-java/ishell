@@ -1,15 +1,20 @@
-﻿#ifndef MAINWINDOW_H
+#ifndef MAINWINDOW_H
 #define MAINWINDOW_H
 
+#include <QHash>
+#include <QIcon>
 #include <QMainWindow>
+#include <QString>
 
 #include "common.h"
 #include "connectinfo.h"
 
 class ConnectManagerUI;
 class QAction;
+class QCloseEvent;
 class QSplitter;
 class QToolButton;
+class VncConsole;
 #ifdef WIN32
 #pragma execution_character_set("utf-8")
 #endif
@@ -31,6 +36,7 @@ class MainWindow : public QMainWindow {
   void resizeEvent(QResizeEvent *);
   //组合按键处理
   void keyPressEvent(QKeyEvent *e);
+  void closeEvent(QCloseEvent *event) override;
 
  signals:
   void alertErrorMessageBox(QString msg);
@@ -51,6 +57,14 @@ class MainWindow : public QMainWindow {
   void openAssetManager();
 
  private:
+  struct DetachedVncInfo {
+    QString title;
+    QIcon icon;
+    QString tooltip;
+    int index = 0;
+    QWidget *window = nullptr;
+  };
+
   Ui::MainWindow *ui;
   int currentIndex;
   ConnectManagerUI *assetSidebar_ = nullptr;
@@ -61,6 +75,11 @@ class MainWindow : public QMainWindow {
   void initUI();
   void openLocalTerminal();
   void setSidebarVisible(bool visible);
+  void detachVncPage(VncConsole *page, bool fullScreen);
+  void redockVncPage(VncConsole *page);
+  void toggleVncFullScreen(VncConsole *page);
+  void closeDetachedVncPages();
+  QHash<VncConsole *, DetachedVncInfo> detachedVncPages_;
 };
 #endif  // MAINWINDOW_H
 

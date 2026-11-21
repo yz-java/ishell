@@ -7,7 +7,7 @@
     <x>0</x>
     <y>0</y>
     <width>530</width>
-    <height>240</height>
+    <height>300</height>
    </rect>
   </property>
   <property name="windowTitle">
@@ -19,7 +19,7 @@
      <x>11</x>
      <y>11</y>
      <width>509</width>
-     <height>101</height>
+     <height>160</height>
     </rect>
    </property>
    <property name="title">
@@ -38,12 +38,15 @@
      <item>
       <widget class="QLabel" name="label">
        <property name="text">
-        <string>备份路径</string>
+        <string>备份目录</string>
        </property>
       </widget>
      </item>
      <item>
       <widget class="QLineEdit" name="backupPath">
+       <property name="toolTip">
+        <string>备份文件将写入该目录下的 ishell_backup.data</string>
+       </property>
        <property name="readOnly">
         <bool>true</bool>
        </property>
@@ -64,11 +67,82 @@
      </item>
     </layout>
    </widget>
+   <widget class="QWidget" name="optionsWidget">
+    <property name="geometry">
+     <rect>
+      <x>10</x>
+      <y>70</y>
+      <width>491</width>
+      <height>30</height>
+     </rect>
+    </property>
+    <layout class="QHBoxLayout" name="optionsLayout">
+     <item>
+      <widget class="QLabel" name="optionsLabel">
+       <property name="text">
+        <string>包含：</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QCheckBox" name="backupSshPasswordCheck">
+       <property name="toolTip">
+        <string>备份连接配置中的 SSH 登录密码</string>
+       </property>
+       <property name="text">
+        <string>SSH 密码</string>
+       </property>
+       <property name="checked">
+        <bool>true</bool>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QCheckBox" name="backupPassPhraseCheck">
+       <property name="toolTip">
+        <string>备份私钥口令（passphrase）</string>
+       </property>
+       <property name="text">
+        <string>私钥口令</string>
+       </property>
+       <property name="checked">
+        <bool>true</bool>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QCheckBox" name="backupKeyFilesCheck">
+       <property name="toolTip">
+        <string>备份公钥/私钥文件内容；恢复时写入 ~/.ishell/keys/</string>
+       </property>
+       <property name="text">
+        <string>密钥文件</string>
+       </property>
+       <property name="checked">
+        <bool>true</bool>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <spacer name="optionsSpacer">
+       <property name="orientation">
+        <enum>Qt::Horizontal</enum>
+       </property>
+       <property name="sizeHint" stdset="0">
+        <size>
+         <width>40</width>
+         <height>20</height>
+        </size>
+       </property>
+      </spacer>
+     </item>
+    </layout>
+   </widget>
    <widget class="QPushButton" name="backupButton">
     <property name="geometry">
      <rect>
       <x>210</x>
-      <y>70</y>
+      <y>120</y>
       <width>89</width>
       <height>25</height>
      </rect>
@@ -88,7 +162,7 @@
    <property name="geometry">
     <rect>
      <x>10</x>
-     <y>120</y>
+     <y>180</y>
      <width>509</width>
      <height>111</height>
     </rect>
@@ -96,7 +170,7 @@
    <property name="title">
     <string>恢复</string>
    </property>
-   <widget class="QWidget" name="layoutWidget">
+   <widget class="QWidget" name="recoveryLayoutWidget">
     <property name="geometry">
      <rect>
       <x>10</x>

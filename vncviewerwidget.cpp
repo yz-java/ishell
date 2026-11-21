@@ -58,32 +58,55 @@ VncViewerWidget::~VncViewerWidget() {
   if (client_) {
     client_->stop();
   }
-  if (texture_ != 0 && context()) {
-    makeCurrent();
+  cleanupGL();
+}
+
+void VncViewerWidget::cleanupGL() {
+  auto *gl = context();
+  if (!gl) {
+    return;
+  }
+  // The base widget also destroys its context, after our members are gone.
+  disconnect(gl, &QOpenGLContext::aboutToBeDestroyed, this,
+             &VncViewerWidget::cleanupGL);
+  makeCurrent();
+  if (texture_ && QOpenGLContext::currentContext() == gl) {
     glDeleteTextures(1, &texture_);
-    texture_ = 0;
+  }
+  program_.reset();
+  vertexBuffer_.reset();
+  texture_ = 0;
+  textureWidth_ = 0;
+  textureHeight_ = 0;
+  pendingRegions_.clear();
+  if (QOpenGLContext::currentContext() == gl) {
     doneCurrent();
   }
 }
 
 void VncViewerWidget::initializeGL() {
   initializeOpenGLFunctions();
+  connect(context(), &QOpenGLContext::aboutToBeDestroyed, this,
+          &VncViewerWidget::cleanupGL);
 
-  if (!program_.addShaderFromSourceFile(QOpenGLShader::Vertex, ":/vshader.glsl")) {
-    qWarning() << "VNC vertex shader:" << program_.log();
+  program_.reset(new QOpenGLShaderProgram);
+  if (!program_->addShaderFromSourceFile(QOpenGLShader::Vertex,
+                                         ":/vshader.glsl")) {
+    qWarning() << "VNC vertex shader:" << program_->log();
   }
-  if (!program_.addShaderFromSourceFile(QOpenGLShader::Fragment,
-                                        ":/fshader.glsl")) {
-    qWarning() << "VNC fragment shader:" << program_.log();
+  if (!program_->addShaderFromSourceFile(QOpenGLShader::Fragment,
+                                         ":/fshader.glsl")) {
+    qWarning() << "VNC fragment shader:" << program_->log();
   }
-  if (!program_.link()) {
-    qWarning() << "VNC shader link:" << program_.log();
+  if (!program_->link()) {
+    qWarning() << "VNC shader link:" << program_->log();
   }
 
-  vertexBuffer_.create();
-  vertexBuffer_.bind();
-  vertexBuffer_.allocate(kQuad, sizeof(kQuad));
-  vertexBuffer_.release();
+  vertexBuffer_.reset(new QOpenGLBuffer(QOpenGLBuffer::VertexBuffer));
+  vertexBuffer_->create();
+  vertexBuffer_->bind();
+  vertexBuffer_->allocate(kQuad, sizeof(kQuad));
+  vertexBuffer_->release();
 
   glGenTextures(1, &texture_);
   glBindTexture(GL_TEXTURE_2D, texture_);
@@ -185,7 +208,7 @@ void VncViewerWidget::paintGL() {
   glClearColor(0.12f, 0.13f, 0.14f, 1.0f);
   glClear(GL_COLOR_BUFFER_BIT);
 
-  if (!client_) {
+  if (!client_ || !program_) {
     return;
   }
   ensureTexture();
@@ -207,27 +230,28 @@ void VncViewerWidget::paintGL() {
   const int viewportH = qRound(target.height() * dpr);
   glViewport(viewportX, viewportY, viewportW, viewportH);
 
-  program_.bind();
-  vertexBuffer_.bind();
+  program_->bind();
+  vertexBuffer_->bind();
 
-  const GLuint position = attributePosition(program_);
-  const GLuint texCoord = GLuint(program_.attributeLocation("textureIndex"));
-  program_.enableAttributeArray(int(position));
-  program_.setAttributeBuffer(int(position), GL_FLOAT, 0, 2,
-                              4 * sizeof(GLfloat));
-  program_.enableAttributeArray(int(texCoord));
-  program_.setAttributeBuffer(int(texCoord), GL_FLOAT, 2 * sizeof(GLfloat), 2,
-                              4 * sizeof(GLfloat));
+  const GLuint position = attributePosition(*program_);
+  const GLuint texCoord =
+      GLuint(program_->attributeLocation("textureIndex"));
+  program_->enableAttributeArray(int(position));
+  program_->setAttributeBuffer(int(position), GL_FLOAT, 0, 2,
+                               4 * sizeof(GLfloat));
+  program_->enableAttributeArray(int(texCoord));
+  program_->setAttributeBuffer(int(texCoord), GL_FLOAT, 2 * sizeof(GLfloat), 2,
+                               4 * sizeof(GLfloat));
 
   glActiveTexture(GL_TEXTURE0);
   glBindTexture(GL_TEXTURE_2D, texture_);
-  program_.setUniformValue("inputTexture", 0);
+  program_->setUniformValue("inputTexture", 0);
   glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 
-  program_.disableAttributeArray(int(position));
-  program_.disableAttributeArray(int(texCoord));
-  vertexBuffer_.release();
-  program_.release();
+  program_->disableAttributeArray(int(position));
+  program_->disableAttributeArray(int(texCoord));
+  vertexBuffer_->release();
+  program_->release();
 }
 
 void VncViewerWidget::onScreenSizeChanged(int width, int height) {
@@ -510,6 +534,11 @@ void VncViewerWidget::keyReleaseEvent(QKeyEvent *event) {
 void VncViewerWidget::focusOutEvent(QFocusEvent *event) {
   releaseModifiers();
   QOpenGLWidget::focusOutEvent(event);
+}
+
+bool VncViewerWidget::focusNextPrevChild(bool next) {
+  Q_UNUSED(next);
+  return false;
 }
 
 bool VncViewerWidget::eventFilter(QObject *watched, QEvent *event) {

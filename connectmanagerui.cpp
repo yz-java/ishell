@@ -125,15 +125,9 @@ ConnectManagerUI::ConnectManagerUI(QWidget *parent, Mode mode)
         QStringLiteral(":/icons/refresh.png"), tr("刷新"), this);
     connect(refreshButton, &QToolButton::clicked, this,
             [this]() { refreshTreeWidget(); });
-    QToolButton *hideButton = createSidebarButton(
-        QStringLiteral(":/icons/sidebar_hide.png"), tr("隐藏侧边栏"), this);
-    connect(hideButton, &QToolButton::clicked, this,
-            [this]() { emit hideSidebarRequested(); });
-
     headerLayout->addWidget(newGroupButton);
     headerLayout->addWidget(backupButton);
     headerLayout->addWidget(refreshButton);
-    headerLayout->addWidget(hideButton);
     rootlayout->addLayout(headerLayout);
 
     searchEdit_ = new QLineEdit(this);

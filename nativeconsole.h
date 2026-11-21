@@ -6,7 +6,10 @@
 #include "connectinfo.h"
 
 class ConnectionStatusOverlay;
+class QAction;
+class QSplitter;
 class SSHClient;
+class SshFilePanel;
 class TerminalWidget;
 
 // SSH console tab: SSHClient (libssh2) + the native TerminalWidget
@@ -31,12 +34,16 @@ class NativeConsole : public QWidget {
  private:
   void startSession();
   void stopSession();
+  void setFilePanelVisible(bool visible);
   QString connectionLabel() const;
 
   ConnectInfo connectInfo_;
   SSHClient *sshClient_ = nullptr;
   TerminalWidget *terminal_ = nullptr;
   ConnectionStatusOverlay *statusOverlay_ = nullptr;
+  QSplitter *splitter_ = nullptr;
+  SshFilePanel *filePanel_ = nullptr;
+  QAction *filesAction_ = nullptr;
   bool channelOpen_ = false;
 };
 

@@ -118,6 +118,7 @@ cmake --build build-terminal
 - 鼠标上报（1000/1002/1003/1006）、焦点上报、光标闪烁与形状、标题
 - OSC 52 写剪贴板
 - 键盘映射走 libvterm（DECCKM、修饰键、F1–F12、小键盘）
+- `Tab` / `Shift+Tab` 保留给远端 shell（命令补全 / 反向补全），不参与 Qt 的焦点链切换
 - **输入即回底**：翻到历史后，按键 / IME 提交 / 粘贴 / 鼠标上报都会立即回到最新一行；
   `Shift+PageUp/PageDown` 翻页、`Ctrl+Shift+Home/End` 到顶/底（不发给应用）
 - **备用屏幕隔离**：vim/less/tmux 切到备用屏（1049）时自动回底并清除选区，

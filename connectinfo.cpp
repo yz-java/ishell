@@ -54,7 +54,7 @@ ConnectInfo ConnectInfo::jsonObjToConnectInfo(QJsonObject obj){
 
     QString rdpUserName = obj.take("rdpUserName").toString();
     QString rdpPassword = obj.take("rdpPassword").toString();
-    int rdpPort = obj.take("vncPort").toInt();
+    int rdpPort = obj.take("rdpPort").toInt();
     info.rdpUserName=rdpUserName;
     info.rdpPassword=rdpPassword;
     info.rdpPort=rdpPort==0?3389:rdpPort;

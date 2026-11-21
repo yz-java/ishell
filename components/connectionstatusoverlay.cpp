@@ -260,7 +260,9 @@ void ConnectionStatusOverlay::applyState(State state) {
                            .pixmap(44, 44));
       icon_->show();
       primary_->setText(QStringLiteral("重试"));
-      secondary_->setText(QStringLiteral("关闭标签页"));
+      secondary_->setText(closeButtonText_.isEmpty()
+                              ? QStringLiteral("关闭标签页")
+                              : closeButtonText_);
       break;
     case State::Disconnected:
       icon_->setPixmap(style()
@@ -268,7 +270,9 @@ void ConnectionStatusOverlay::applyState(State state) {
                            .pixmap(44, 44));
       icon_->show();
       primary_->setText(QStringLiteral("重新连接"));
-      secondary_->setText(QStringLiteral("关闭标签页"));
+      secondary_->setText(closeButtonText_.isEmpty()
+                              ? QStringLiteral("关闭标签页")
+                              : closeButtonText_);
       break;
   }
 }
@@ -321,4 +325,13 @@ void ConnectionStatusOverlay::setDetail(const QString &detail) {
 void ConnectionStatusOverlay::hideOverlay() {
   hide();
   detail_->clear();
+}
+
+void ConnectionStatusOverlay::setCloseButtonText(const QString &text) {
+  closeButtonText_ = text;
+  if (secondary_ && state_ != State::Connecting) {
+    secondary_->setText(closeButtonText_.isEmpty()
+                            ? QStringLiteral("关闭标签页")
+                            : closeButtonText_);
+  }
 }

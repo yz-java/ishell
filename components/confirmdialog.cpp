@@ -59,3 +59,7 @@ void ConfirmDialog::setEditText(QString editText) {
 void ConfirmDialog::setOkButtonName(QString buttonName) {
   okButton->setText(buttonName);
 }
+
+void ConfirmDialog::setPasswordMode(bool enabled) {
+  inputEdit->setEchoMode(enabled ? QLineEdit::Password : QLineEdit::Normal);
+}

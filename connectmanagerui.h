@@ -65,8 +65,6 @@ class ConnectManagerUI : public QWidget {
   void popMenu(const QPoint& p);
 
  signals:
-  void hideSidebarRequested();
-
   void openSSHConnect(ConnectInfo connectInfo);
 
   void openVNCConnect(ConnectInfo connectInfo);

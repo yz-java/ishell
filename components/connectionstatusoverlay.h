@@ -28,6 +28,9 @@ class ConnectionStatusOverlay : public QWidget {
   void showDisconnected(const QString &target, const QString &reason);
   void hideOverlay();
 
+  // 自定义次要按钮文案，例如嵌入文件面板时用“收起文件管理”。
+  void setCloseButtonText(const QString &text);
+
  signals:
   void retryRequested();
   void closeRequested();
@@ -54,6 +57,7 @@ class ConnectionStatusOverlay : public QWidget {
   QPushButton *primary_ = nullptr;
   QPushButton *secondary_ = nullptr;
   State state_ = State::Connecting;
+  QString closeButtonText_;
 };
 
 #endif  // CONNECTIONSTATUSOVERLAY_H

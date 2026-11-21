@@ -472,6 +472,8 @@ QToolButton#sidebarToggleButton {
     background-color: transparent;
     border: 1px solid transparent;
     border-radius: 6px;
+    /* corner widget 内容区比 tabBar 中心低，稍微抬高图标。 */
+    padding-bottom: 6px;
 }
 
 QToolButton#sidebarToggleButton:hover {
@@ -497,4 +499,45 @@ QPushButton[danger="true"]:hover {
 QPushButton[danger="true"]:pressed {
     background-color: #991b1b;
     border-color: #991b1b;
+}
+
+/* ---------- SSH console toolbar / file panel ---------- */
+
+QToolBar#sessionToolBar {
+    background-color: #f5f7fb;
+    border: none;
+    border-bottom: 1px solid #e2e8f0;
+    padding: 3px 8px;
+    spacing: 4px;
+}
+
+QToolBar#sessionToolBar QToolButton {
+    background-color: transparent;
+    color: #475569;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    padding: 4px 9px;
+}
+
+QToolBar#sessionToolBar QToolButton:hover {
+    background-color: #eff6ff;
+    color: #1d4ed8;
+    border-color: #bfdbfe;
+}
+
+QToolBar#sessionToolBar QToolButton:pressed,
+QToolBar#sessionToolBar QToolButton:checked {
+    background-color: #dbeafe;
+    color: #1d4ed8;
+    border-color: #93c5fd;
+}
+
+QLabel#sessionHostLabel {
+    color: #64748b;
+    font-size: 11px;
+    padding-right: 6px;
+}
+
+QWidget#sshFilePanel {
+    background-color: #f5f7fb;
 }

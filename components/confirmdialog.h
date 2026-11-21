@@ -22,6 +22,9 @@ class ConfirmDialog : public QDialog {
 
   void setOkButtonName(QString buttonName);
 
+  // 备份/恢复密码等敏感输入用密码模式显示。
+  void setPasswordMode(bool enabled);
+
  private:
   QLineEdit *inputEdit;
   QPushButton *okButton;

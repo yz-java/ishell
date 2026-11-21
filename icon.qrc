@@ -19,6 +19,8 @@
         <file>icons/sidebar_hide.png</file>
         <file>icons/sidebar_show.png</file>
         <file>icons/settings.png</file>
+        <file>icons/fullscreen.png</file>
+        <file>icons/popout.png</file>
         <file>icons/desktop.png</file>
     </qresource>
 </RCC>

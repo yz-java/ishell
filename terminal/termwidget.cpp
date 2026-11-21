@@ -1108,6 +1108,11 @@ void TerminalWidget::focusOutEvent(QFocusEvent *event) {
   update();
 }
 
+bool TerminalWidget::focusNextPrevChild(bool next) {
+  Q_UNUSED(next);
+  return false;
+}
+
 void TerminalWidget::mousePressEvent(QMouseEvent *event) {
   setFocus(Qt::MouseFocusReason);
 
