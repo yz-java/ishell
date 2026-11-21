@@ -1,4 +1,4 @@
-﻿#include "backupandrecoverydialog.h"
+#include "backupandrecoverydialog.h"
 #include "common.h"
 #include "components/confirmdialog.h"
 #include "db/connectdao.h"
@@ -436,7 +436,8 @@ BackupAndRecoveryDialog::BackupAndRecoveryDialog(QWidget *parent)
   ui->setupUi(this);
   setWindowTitle("备份-恢复");
   setWindowFlags(windowFlags() & ~Qt::WindowMaximizeButtonHint);
-  setFixedSize(this->width(), this->height());
+  // 界面改由布局管理器排版，固定尺寸取布局建议值，避免截断或留白。
+  setFixedSize(qMax(530, sizeHint().width()), sizeHint().height());
 }
 
 BackupAndRecoveryDialog::~BackupAndRecoveryDialog() { delete ui; }

@@ -1,4 +1,4 @@
-﻿cmake_minimum_required(VERSION 3.5)
+cmake_minimum_required(VERSION 3.5)
 if(WIN32)
   set(CMAKE_TOOLCHAIN_FILE D:/vcpkg/scripts/buildsystems/vcpkg.cmake)
 elseif(APPLE)
@@ -8,6 +8,14 @@ elseif(UNIX)
 endif(WIN32)
 
 project(ishell)
+
+# Sources are stored as UTF-8 without a BOM.  Without /utf-8, MSVC decodes them
+# with the system ANSI code page (for example 936/GBK) which breaks non-ASCII
+# string literals (C4819, then "C2001: newline in constant").  /utf-8 also sets
+# the execution charset to UTF-8, which is what Qt's tr()/QString expect.
+if(MSVC)
+  add_compile_options(/utf-8)
+endif()
 
 set(CMAKE_INCLUDE_CURRENT_DIR ON)
 
@@ -120,7 +128,7 @@ target_link_libraries(
   Qt${QT_VERSION_MAJOR}::Concurrent
   Qt${QT_VERSION_MAJOR}::OpenGL
   # $<IF:$<TARGET_EXISTS:Libssh2::libssh2_shared>,Libssh2::libssh2_shared,Libssh2::libssh2_static>
-  libssh2::libssh2_static
+  libssh2::libssh2
   OpenSSL::SSL OpenSSL::Crypto
   ishell_terminal
   ${target_link_libraries_flags}

@@ -1,6 +1,7 @@
 #ifndef LOCALCONSOLE_H
 #define LOCALCONSOLE_H
 
+#include <QByteArray>
 #include <QWidget>
 
 class PtyProcess;
@@ -41,6 +42,10 @@ class LocalConsole : public QWidget {
 
 #ifdef Q_OS_WIN
   QProcess *process_ = nullptr;
+  // cmd.exe 走管道时使用本机 OEM 代码页，和终端要求的 UTF-8 不一致。
+  // 这两个缓冲区保存被数据块边界截断、尚未转换完的残留字节。
+  QByteArray outputCarry_;
+  QByteArray inputCarry_;
 #else
   PtyProcess *pty_ = nullptr;
 #endif

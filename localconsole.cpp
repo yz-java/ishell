@@ -1,9 +1,20 @@
+#ifdef _WIN32
+// 必须早于任何 Qt / Windows 头定义，避免拉起旧版 winsock.h 以及 min/max 宏。
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#endif
+
 #include "localconsole.h"
 
 #include <QDir>
 #include <QFileInfo>
 #include <QResizeEvent>
 #include <QStringList>
+#include <QVector>
 
 #include "terminal/terminalsettings.h"
 #include "terminal/termwidget.h"
@@ -11,6 +22,132 @@
 #ifdef Q_OS_WIN
 #include <QProcess>
 #include <QProcessEnvironment>
+#include <windows.h>
+
+namespace {
+
+// cmd.exe 通过管道输出的是本机 OEM 代码页（中文系统为 936/GBK）字节，
+// 而 TerminalWidget 按 UTF-8 解析，直接透传就会把中文显示成乱码。
+UINT consoleCodePage() {
+  static const UINT codePage = GetOEMCP();
+  return codePage;
+}
+
+// 末尾若停在一个双字节字符的首字节上，返回需要留到下一块的字节数。
+int oemIncompleteTail(const QByteArray &data) {
+  int index = 0;
+  const int size = data.size();
+  while (index < size) {
+    if (IsDBCSLeadByteEx(consoleCodePage(),
+                         static_cast<BYTE>(data.at(index)))) {
+      if (index + 1 >= size) {
+        return size - index;
+      }
+      index += 2;
+    } else {
+      ++index;
+    }
+  }
+  return 0;
+}
+
+// 末尾若停在一个不完整的 UTF-8 序列上，返回需要留到下一块的字节数。
+int utf8IncompleteTail(const QByteArray &data) {
+  const int size = data.size();
+  int index = size - 1;
+  int back = 0;
+  while (index >= 0 && back < 3 &&
+         (static_cast<unsigned char>(data.at(index)) & 0xC0) == 0x80) {
+    --index;
+    ++back;
+  }
+  if (index < 0) {
+    return 0;
+  }
+  const unsigned char lead = static_cast<unsigned char>(data.at(index));
+  int expected = 0;
+  if ((lead & 0x80) == 0x00) {
+    expected = 1;
+  } else if ((lead & 0xE0) == 0xC0) {
+    expected = 2;
+  } else if ((lead & 0xF0) == 0xE0) {
+    expected = 3;
+  } else if ((lead & 0xF8) == 0xF0) {
+    expected = 4;
+  } else {
+    return 0;
+  }
+  const int available = size - index;
+  return available < expected ? available : 0;
+}
+
+QByteArray oemToUtf8(const QByteArray &data, QByteArray *carry) {
+  if (!carry) {
+    return data;
+  }
+  QByteArray buffer = *carry + data;
+  carry->clear();
+  if (buffer.isEmpty()) {
+    return QByteArray();
+  }
+
+  const int incomplete = oemIncompleteTail(buffer);
+  if (incomplete > 0) {
+    *carry = buffer.right(incomplete);
+    buffer.chop(incomplete);
+  }
+  if (buffer.isEmpty()) {
+    return QByteArray();
+  }
+
+  const UINT codePage = consoleCodePage();
+  const int wideLength = MultiByteToWideChar(codePage, 0, buffer.constData(),
+                                             buffer.size(), nullptr, 0);
+  if (wideLength <= 0) {
+    return buffer;  // 转换失败时原样透传，行为与修复前一致
+  }
+  QVector<wchar_t> wide(wideLength);
+  MultiByteToWideChar(codePage, 0, buffer.constData(), buffer.size(),
+                      wide.data(), wideLength);
+  return QString::fromWCharArray(wide.constData(), wideLength).toUtf8();
+}
+
+QByteArray utf8ToOem(const QByteArray &data, QByteArray *carry) {
+  if (!carry) {
+    return data;
+  }
+  QByteArray buffer = *carry + data;
+  carry->clear();
+  if (buffer.isEmpty()) {
+    return QByteArray();
+  }
+
+  const int incomplete = utf8IncompleteTail(buffer);
+  if (incomplete > 0) {
+    *carry = buffer.right(incomplete);
+    buffer.chop(incomplete);
+  }
+  if (buffer.isEmpty()) {
+    return QByteArray();
+  }
+
+  const QString text = QString::fromUtf8(buffer);
+  const UINT codePage = consoleCodePage();
+  const int byteLength = WideCharToMultiByte(
+      codePage, 0, reinterpret_cast<const wchar_t *>(text.utf16()),
+      text.size(), nullptr, 0, nullptr, nullptr);
+  if (byteLength <= 0) {
+    return buffer;
+  }
+  QByteArray converted(byteLength, Qt::Uninitialized);
+  WideCharToMultiByte(codePage, 0,
+                      reinterpret_cast<const wchar_t *>(text.utf16()),
+                      text.size(), converted.data(), byteLength, nullptr,
+                      nullptr);
+  return converted;
+}
+
+}  // namespace
 #else
 #include <pwd.h>
 #include <unistd.h>
@@ -106,11 +243,15 @@ void LocalConsole::startShell() {
 
   connect(process_, &QProcess::readyReadStandardOutput, this, [this]() {
     if (process_) {
-      terminal_->feed(process_->readAllStandardOutput());
+      // cmd.exe 输出的是 OEM 代码页字节，转成 UTF-8 再交给终端渲染。
+      terminal_->feed(
+          oemToUtf8(process_->readAllStandardOutput(), &outputCarry_));
     }
   });
-  connect(process_, &QProcess::finished, this,
-          [this](int, QProcess::ExitStatus) { notifyExited(); });
+  // Qt 5 declares both finished(int) and finished(int, ExitStatus), so the
+  // signal needs to be disambiguated for the new-style connect syntax.
+  connect(process_, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
+          this, [this](int, QProcess::ExitStatus) { notifyExited(); });
   connect(process_, &QProcess::errorOccurred, this,
           [this](QProcess::ProcessError) {
             if (process_ && process_->state() == QProcess::NotRunning) {
@@ -171,11 +312,11 @@ void LocalConsole::sendInput(const QByteArray &bytes) {
     terminal_->feed(echo);
   }
   // cmd.exe 从管道读取时按 Windows 文本行处理：把 Enter 规范成 CRLF，
-  // 把退格规范成 BS。
+  // 把退格规范成 BS。终端送来的是 UTF-8，需转回 OEM 代码页再写入。
   QByteArray toProcess = bytes;
   toProcess.replace('\r', "\r\n");
   toProcess.replace(char(0x7f), "\b");
-  process_->write(toProcess);
+  process_->write(utf8ToOem(toProcess, &inputCarry_));
 #else
   if (pty_) {
     pty_->write(bytes);

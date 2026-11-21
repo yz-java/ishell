@@ -5,6 +5,11 @@ cmake_minimum_required(VERSION 3.5)
 # (cmake -S terminal -B build-terminal).
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   project(ishell_terminal C CXX)
+  # Sources are UTF-8 without a BOM; see the comment in the top-level
+  # CMakeLists.txt.
+  if(MSVC)
+    add_compile_options(/utf-8)
+  endif()
   set(CMAKE_INCLUDE_CURRENT_DIR ON)
   set(CMAKE_AUTOMOC ON)
   set(CMAKE_CXX_STANDARD 11)

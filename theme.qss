@@ -359,12 +359,17 @@ QGroupBox {
     border: 1px solid #e2e8f0;
     border-radius: 10px;
     color: #334155;
+    /* 为分组标题留出一条带子：标题落在边框上方，内容由布局排在卡片内部，
+       这样标题既不会压在圆角边框上，也不会挤占第一行控件。 */
+    margin-top: 22px;
+    padding-top: 4px;
 }
 
 QGroupBox::title {
     subcontrol-origin: margin;
-    left: 12px;
-    padding: 0 6px;
+    subcontrol-position: top left;
+    left: 14px;
+    padding: 0 4px;
     color: #2563eb;
     background: transparent;
 }
