@@ -11,6 +11,7 @@
 class QHBoxLayout;
 class QTreeWidget;
 class QTreeWidgetItem;
+class ConnectionStatusOverlay;
 class FolderItemWidget;
 class SFTPClient;
 
@@ -21,9 +22,17 @@ class SftpDialog : public QWidget {
   explicit SftpDialog(QWidget *parent, const ConnectInfo &connectInfo);
   ~SftpDialog() override;
 
+ signals:
+  // 用户从连接状态卡片选择关闭标签页。
+  void closeRequested();
+
+ protected:
+  void resizeEvent(QResizeEvent *event) override;
+
  private:
   void initUi();
   void sftpConnect();
+  QString connectionLabel() const;
   void resetTree();
 
   void addDirectoryItems(const QString &dirPath,
@@ -37,6 +46,7 @@ class SftpDialog : public QWidget {
   QTreeWidgetItem *rootItem = nullptr;
   FolderItemWidget *folderItemWidget = nullptr;
   SFTPClient *sftpClient = nullptr;
+  ConnectionStatusOverlay *statusOverlay_ = nullptr;
 
   QString currentPath = QStringLiteral("/");
   QHash<QString, QTreeWidgetItem *> dirItems;

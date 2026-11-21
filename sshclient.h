@@ -15,6 +15,7 @@
 #include <QMutex>
 #include <QString>
 #include <QThread>
+#include <atomic>
 #include <iostream>
 using namespace std;
 
@@ -75,7 +76,7 @@ public:
   void setChannelRequestPtySize(int row, int column);
 
 private:
-  int sock = 0;
+  int sock = -1;
 
   unsigned long hostaddr = 0;
 
@@ -119,13 +120,23 @@ private:
   // Session-thread only: flush queued pty-size changes and writes.
   void applyPendingIo();
 
+  bool ensureLibrary();
+  void reportFailure(const QString &reason, const QString &hint,
+                     const QString &detail = QString());
+  void cleanupConnection();
+
+  std::atomic<bool> stopRequested_{false};
+
 signals:
-  void errorMsg(QString errMsg);
+  // reason: short user-facing reason; hint: what the user can check/do;
+  // detail: technical libssh2 / errno text, kept out of the terminal output.
+  void errorMsg(const QString &reason, const QString &hint,
+                const QString &detail);
   void readChannelData(QString data);
   // Raw pty output, including bytes that are not valid UTF-8 yet.
   void channelDataBytes(const QByteArray &data);
   void connectSuccess();
-  void disconnected();
+  void disconnected(const QString &reason);
   void authSuccess();
   void openChannelSuccess();
 };

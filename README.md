@@ -16,6 +16,7 @@
 
 ## 文件管理
 
+- 连接中、连接失败和连接断开时显示与 SSH 页签一致的中文状态卡片，可重试或关闭标签页
 - 目录浏览、删除、重命名、新建目录始终使用 **SFTP**（需要远端启用 SFTP 子系统）
 - 上传/下载可在工具栏“传输方式”中选择 **SFTP** 或 **SCP**
   - SFTP：使用 `libssh2_sftp_*`，支持大文件、进度显示和失败清理
@@ -30,6 +31,7 @@ SSH 页签使用基于 libvterm 的原生终端；VNC 使用原生 `VncViewerWid
 - [terminal/README.md](terminal/README.md) —— 组件说明、构建与测试方法
 - `TerminalWidget`（[terminal/termwidget.h](terminal/termwidget.h)）：libvterm 解析 + QPainter 渲染
 - `NativeConsole`（[nativeconsole.cpp](nativeconsole.cpp)）：SSH 会话页签，`SSHClient` + `TerminalWidget` 的接线
+- 连接中、连接失败和连接断开时，终端上方显示中文状态卡片：给出具体原因、排查建议和技术详情，并提供「重试 / 关闭标签页」操作；原始错误不再打印到终端或宿主控制台
 - 终端类型、字体、颜色和回滚行数可在 `设置 → 终端` 里调整，即时生效并持久化
 
 ```bash

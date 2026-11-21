@@ -6,10 +6,13 @@
 
 #include <QHBoxLayout>
 #include <QMessageBox>
+#include <QPointer>
+#include <QResizeEvent>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
 
 #include "components/alertwindow.h"
+#include "components/connectionstatusoverlay.h"
 #include "components/folderitemwidget.h"
 #include "sftpclient.h"
 
@@ -17,6 +20,15 @@ SftpDialog::SftpDialog(QWidget *parent, const ConnectInfo &info)
     : QWidget(parent), connectInfo(info) {
   setAttribute(Qt::WA_DeleteOnClose);
   initUi();
+
+  statusOverlay_ = new ConnectionStatusOverlay(this);
+  statusOverlay_->setGeometry(rect());
+  statusOverlay_->raise();
+  connect(statusOverlay_, &ConnectionStatusOverlay::retryRequested, this,
+          [this]() { sftpConnect(); });
+  connect(statusOverlay_, &ConnectionStatusOverlay::closeRequested, this,
+          [this]() { emit closeRequested(); });
+
   sftpConnect();
 }
 
@@ -26,6 +38,24 @@ SftpDialog::~SftpDialog() {
     delete sftpClient;
     sftpClient = nullptr;
   }
+}
+
+void SftpDialog::resizeEvent(QResizeEvent *event) {
+  QWidget::resizeEvent(event);
+  if (statusOverlay_) {
+    statusOverlay_->setGeometry(rect());
+  }
+}
+
+QString SftpDialog::connectionLabel() const {
+  const QString host = connectInfo.hostName.trimmed();
+  if (connectInfo.username.trimmed().isEmpty()) {
+    return QStringLiteral("%1:%2").arg(host).arg(connectInfo.port);
+  }
+  return QStringLiteral("%1@%2:%3")
+      .arg(connectInfo.username.trimmed())
+      .arg(host)
+      .arg(connectInfo.port);
 }
 
 void SftpDialog::initUi() {
@@ -96,43 +126,80 @@ void SftpDialog::sftpConnect() {
   folderItemWidget = new FolderItemWidget(this, sftpClient);
   hBoxLayout->addWidget(folderItemWidget);
   hBoxLayout->setStretch(1, 4);
+  statusOverlay_->raise();
+  statusOverlay_->showConnecting(connectionLabel());
 
-  connect(sftpClient, &SFTPClient::disconnected, this, [this]() {
-    AlertWindow *alertWindow = new AlertWindow(this, true);
-    alertWindow->setTitleText(tr("错误提示"));
-    alertWindow->setContentText(tr("当前连接已断开\n是否重新连接"));
-    alertWindow->setConfirmButtonText(tr("重连"));
-    alertWindow->setCancelButtonText(tr("关闭"));
-    connect(alertWindow, &AlertWindow::confirmEvent, this,
-            [this]() { sftpConnect(); });
-    alertWindow->show();
-  });
+  SFTPClient *client = sftpClient;
+  QPointer<SFTPClient> clientGuard(client);
 
-  connect(sftpClient, &SFTPClient::initSftpSessionSuccess, this, [this]() {
-    if (folderItemWidget) {
-      folderItemWidget->navigateTo(currentPath);
-    }
-  });
+  connect(client, &SFTPClient::disconnected, this,
+          [this, clientGuard]() {
+            if (!clientGuard || sftpClient != clientGuard.data()) {
+              return;
+            }
+            statusOverlay_->showDisconnected(
+                connectionLabel(),
+                QStringLiteral("网络连接已中断，SFTP 会话已结束。"));
+          },
+          Qt::QueuedConnection);
 
-  connect(sftpClient, &SFTPClient::errorMsg, this,
-          [this](const QString &message) {
+  connect(client, &SFTPClient::initSftpSessionSuccess, this,
+          [this, clientGuard]() {
+            if (!clientGuard || sftpClient != clientGuard.data()) {
+              return;
+            }
+            statusOverlay_->hideOverlay();
+            if (folderItemWidget) {
+              folderItemWidget->navigateTo(currentPath);
+            }
+          },
+          Qt::QueuedConnection);
+
+  connect(client, &SFTPClient::connectionFailed, this,
+          [this, clientGuard](const QString &reason, const QString &hint,
+                              const QString &detail) {
+            if (!clientGuard || sftpClient != clientGuard.data()) {
+              return;
+            }
+            statusOverlay_->showFailure(connectionLabel(), reason, hint, detail);
+          },
+          Qt::QueuedConnection);
+
+  // 已连接后的目录/文件操作错误仍用具体的提示框，不占用连接状态卡片。
+  connect(client, &SFTPClient::errorMsg, this,
+          [this, clientGuard](const QString &message) {
+            if (!clientGuard || sftpClient != clientGuard.data()) {
+              return;
+            }
             AlertWindow *alertWindow = new AlertWindow(this, true);
             alertWindow->setTitleText(tr("错误提示"));
             alertWindow->setContentText(message);
             alertWindow->confirmButtonHide();
             alertWindow->setCancelButtonText(tr("关闭"));
             alertWindow->show();
-          });
+          },
+          Qt::QueuedConnection);
 
-  connect(sftpClient, &SFTPClient::successMsg, this,
-          [this](const QString &message) {
+  connect(client, &SFTPClient::successMsg, this,
+          [this, clientGuard](const QString &message) {
+            if (!clientGuard || sftpClient != clientGuard.data()) {
+              return;
+            }
             QMessageBox::information(this, tr("提示"), message);
-          });
+          },
+          Qt::QueuedConnection);
 
-  connect(sftpClient, &SFTPClient::directoryLoaded, this,
-          &SftpDialog::addDirectoryItems);
+  connect(client, &SFTPClient::directoryLoaded, this,
+          [this, clientGuard](const QString &dirPath,
+                              const QList<FileInfo_S> &entries) {
+            if (!clientGuard || sftpClient != clientGuard.data()) {
+              return;
+            }
+            addDirectoryItems(dirPath, entries);
+          },
+          Qt::QueuedConnection);
 
-  sftpClient->start();
+  client->start();
 }
 
 void SftpDialog::resetTree() {

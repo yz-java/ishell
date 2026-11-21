@@ -86,6 +86,10 @@ class SFTPClient : public QThread {
 
   void errorMsg(const QString &msg);
   void successMsg(const QString &msg);
+  // 仅在建立连接阶段失败时发出，界面据此显示连接状态卡片；
+  // errorMsg 仍用于已连接后的目录/文件操作错误。
+  void connectionFailed(const QString &reason, const QString &hint,
+                        const QString &detail);
   void connectSuccess();
   void authSuccess();
   void initSftpSessionSuccess();
@@ -122,6 +126,8 @@ class SFTPClient : public QThread {
   bool removeDirectoryRecursive(const QString &path);
   void closeScpChannel(LIBSSH2_CHANNEL *channel, bool graceful);
   void cleanupSession();
+  void reportConnectionFailure(const QString &reason, const QString &hint,
+                               const QString &detail = QString());
   QString lastErrorString() const;
 };
 

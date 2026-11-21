@@ -105,6 +105,181 @@ QString socketErrorString(int error) {
 #endif
 }
 
+#ifdef WIN32
+const int kConnectionRefused = WSAECONNREFUSED;
+const int kConnectionTimedOut = WSAETIMEDOUT;
+const int kNetworkUnreachable = WSAENETUNREACH;
+const int kHostUnreachable = WSAEHOSTUNREACH;
+const int kConnectionReset = WSAECONNRESET;
+const int kAccessDenied = WSAEACCES;
+#else
+const int kConnectionRefused = ECONNREFUSED;
+const int kConnectionTimedOut = ETIMEDOUT;
+const int kNetworkUnreachable = ENETUNREACH;
+const int kHostUnreachable = EHOSTUNREACH;
+const int kConnectionReset = ECONNRESET;
+const int kAccessDenied = EACCES;
+#endif
+
+void describeSocketFailure(int error, QString *reason, QString *hint) {
+  switch (error) {
+    case kConnectionRefused:
+      *reason = QStringLiteral("连接被拒绝");
+      *hint = QStringLiteral(
+          "目标端口没有 SSH/SFTP 服务在监听。请确认 sshd 已启动、端口号正确，"
+          "并检查服务器防火墙是否放行。");
+      break;
+    case kConnectionTimedOut:
+      *reason = QStringLiteral("连接超时");
+      *hint = QStringLiteral(
+          "目标主机在限定时间内没有响应。请检查网络连通性、防火墙规则，"
+          "或确认端口是否开放。");
+      break;
+    case kNetworkUnreachable:
+      *reason = QStringLiteral("网络不可达");
+      *hint = QStringLiteral(
+          "本机没有通往目标主机的路由。请检查网络、VPN 或代理设置。");
+      break;
+    case kHostUnreachable:
+      *reason = QStringLiteral("主机不可达");
+      *hint = QStringLiteral(
+          "目标主机无法访问。请确认地址是否正确、主机是否在线。");
+      break;
+    case kConnectionReset:
+      *reason = QStringLiteral("连接被重置");
+      *hint = QStringLiteral(
+          "连接被目标主机或中间网络设备中断，请稍后重试。");
+      break;
+    case kAccessDenied:
+      *reason = QStringLiteral("没有权限建立连接");
+      *hint = QStringLiteral("本机防火墙或安全策略拒绝了该连接。");
+      break;
+    default:
+      *reason = QStringLiteral("网络连接失败");
+      *hint = QStringLiteral("请检查主机地址、端口和网络设置后重试。");
+      break;
+  }
+}
+
+void describeHandshakeFailure(int rc, const QString &sessionText,
+                              QString *reason, QString *hint) {
+  if (rc == -1 || rc == LIBSSH2_ERROR_TIMEOUT ||
+      rc == LIBSSH2_ERROR_SOCKET_TIMEOUT) {
+    *reason = QStringLiteral("SSH 握手超时");
+    *hint = QStringLiteral(
+        "服务器没有在限定时间内完成 SSH 协议握手，请检查网络状况和服务器负载。");
+  } else if (rc == LIBSSH2_ERROR_KEX_FAILURE ||
+             rc == LIBSSH2_ERROR_KEY_EXCHANGE_FAILURE ||
+             rc == LIBSSH2_ERROR_ALGO_UNSUPPORTED) {
+    *reason = QStringLiteral("SSH 加密算法不兼容");
+    *hint = QStringLiteral(
+        "客户端与服务器没有共同支持的密钥交换或加密算法，"
+        "请升级客户端/服务器，或调整服务器 sshd 的算法配置。");
+  } else if (rc == LIBSSH2_ERROR_BANNER_RECV ||
+             rc == LIBSSH2_ERROR_BANNER_SEND ||
+             rc == LIBSSH2_ERROR_PROTO ||
+             sessionText.contains(QStringLiteral("banner"),
+                                  Qt::CaseInsensitive)) {
+    *reason = QStringLiteral("目标端口不是 SSH 服务");
+    *hint = QStringLiteral(
+        "服务器返回了无法识别的数据。请确认端口号（默认 22）指向的是 SSH 服务，"
+        "而不是 HTTP、VNC 等其他服务。");
+  } else if (rc == LIBSSH2_ERROR_SOCKET_DISCONNECT ||
+             rc == LIBSSH2_ERROR_SOCKET_RECV) {
+    *reason = QStringLiteral("服务器中断了连接");
+    *hint = QStringLiteral(
+        "连接在握手阶段被关闭，服务器可能限制了来源 IP 或并发连接数。");
+  } else {
+    *reason = QStringLiteral("SSH 协议握手失败");
+    *hint = QStringLiteral(
+        "请确认目标端口运行的是 SSH 服务，并检查服务器与客户端的加密算法配置。");
+  }
+}
+
+void describePasswordAuthFailure(int rc, QString *reason, QString *hint) {
+  switch (rc) {
+    case LIBSSH2_ERROR_AUTHENTICATION_FAILED:
+      *reason = QStringLiteral("用户名或密码错误");
+      *hint = QStringLiteral(
+          "请核对用户名和密码；若服务器只允许公钥登录，请改用密钥认证。");
+      break;
+    case LIBSSH2_ERROR_PASSWORD_EXPIRED:
+      *reason = QStringLiteral("密码已过期");
+      *hint = QStringLiteral("请先在服务器上更新密码后再连接。");
+      break;
+    case LIBSSH2_ERROR_METHOD_NOT_SUPPORTED:
+    case LIBSSH2_ERROR_METHOD_NONE:
+      *reason = QStringLiteral("服务器不接受密码认证");
+      *hint = QStringLiteral(
+          "该账号可能只允许公钥登录，请在连接配置中改用密钥认证。");
+      break;
+    case LIBSSH2_ERROR_SOCKET_DISCONNECT:
+      *reason = QStringLiteral("服务器中断了连接");
+      *hint = QStringLiteral(
+          "认证过程中连接被关闭，服务器可能限制了登录尝试次数或来源 IP。");
+      break;
+    case -1:
+      *reason = QStringLiteral("认证过程中网络无响应");
+      *hint = QStringLiteral("请检查网络连接后重试。");
+      break;
+    case LIBSSH2_ERROR_TIMEOUT:
+    case LIBSSH2_ERROR_SOCKET_TIMEOUT:
+      *reason = QStringLiteral("身份认证超时");
+      *hint = QStringLiteral("服务器没有及时响应认证请求，请检查网络状况后重试。");
+      break;
+    default:
+      *reason = QStringLiteral("身份认证失败");
+      *hint = QStringLiteral("请检查用户名、密码以及服务器的认证配置。");
+      break;
+  }
+}
+
+void describePublicKeyAuthFailure(int rc, QString *reason, QString *hint) {
+  switch (rc) {
+    case LIBSSH2_ERROR_AUTHENTICATION_FAILED:
+    case LIBSSH2_ERROR_PUBLICKEY_UNVERIFIED:
+      *reason = QStringLiteral("公钥认证失败");
+      *hint = QStringLiteral(
+          "请确认公钥已添加到服务器 ~/.ssh/authorized_keys，"
+          "且使用的私钥与公钥匹配。");
+      break;
+    case LIBSSH2_ERROR_FILE:
+    case LIBSSH2_ERROR_KEYFILE_AUTH_FAILED:
+      *reason = QStringLiteral("密钥文件无法使用");
+      *hint = QStringLiteral(
+          "请检查公钥/私钥路径、文件权限，以及私钥口令是否正确。");
+      break;
+    case LIBSSH2_ERROR_PUBLICKEY_PROTOCOL:
+      *reason = QStringLiteral("密钥格式不受支持");
+      *hint = QStringLiteral(
+          "请使用 OpenSSH 格式的密钥，或先将私钥转换为 PEM 格式。");
+      break;
+    case LIBSSH2_ERROR_METHOD_NOT_SUPPORTED:
+    case LIBSSH2_ERROR_METHOD_NONE:
+      *reason = QStringLiteral("服务器不接受公钥认证");
+      *hint = QStringLiteral("请确认服务器 sshd 已启用 PublicKeyAuthentication。");
+      break;
+    case LIBSSH2_ERROR_SOCKET_DISCONNECT:
+      *reason = QStringLiteral("服务器中断了连接");
+      *hint = QStringLiteral(
+          "认证过程中连接被关闭，服务器可能限制了登录尝试次数或来源 IP。");
+      break;
+    case -1:
+      *reason = QStringLiteral("认证过程中网络无响应");
+      *hint = QStringLiteral("请检查网络连接后重试。");
+      break;
+    case LIBSSH2_ERROR_TIMEOUT:
+    case LIBSSH2_ERROR_SOCKET_TIMEOUT:
+      *reason = QStringLiteral("身份认证超时");
+      *hint = QStringLiteral("服务器没有及时响应认证请求，请检查网络状况后重试。");
+      break;
+    default:
+      *reason = QStringLiteral("公钥认证失败");
+      *hint = QStringLiteral("请检查密钥配置，并查看服务器 sshd 的认证日志。");
+      break;
+  }
+}
+
 }  // namespace
 
 SFTPClient::SFTPClient(const ConnectInfo &info)
@@ -128,7 +303,9 @@ SFTPClient::~SFTPClient() { stop(); }
 
 void SFTPClient::run() {
   if (!ensureLibssh2Initialized()) {
-    emit errorMsg(QStringLiteral("libssh2 初始化失败"));
+    reportConnectionFailure(
+        QStringLiteral("SSH 组件初始化失败"),
+        QStringLiteral("请重新启动应用；若问题依旧，请检查 libssh2 是否正确安装。"));
     return;
   }
 
@@ -169,14 +346,30 @@ bool SFTPClient::connectToHost() {
   }
   const QString hostName = connectInfo.hostName.trimmed();
   if (hostName.isEmpty()) {
-    emit errorMsg(QStringLiteral("主机地址不能为空"));
+    reportConnectionFailure(QStringLiteral("主机地址为空"),
+                            QStringLiteral("请在连接配置中填写主机地址。"));
+    return false;
+  }
+  if (connectInfo.port <= 0 || connectInfo.port > 65535) {
+    reportConnectionFailure(
+        QStringLiteral("端口号无效"),
+        QStringLiteral("端口号必须在 1–65535 之间，SSH 默认端口是 22。"),
+        QStringLiteral("当前端口：%1").arg(connectInfo.port));
+    return false;
+  }
+  if (connectInfo.username.trimmed().isEmpty()) {
+    reportConnectionFailure(QStringLiteral("用户名为空"),
+                            QStringLiteral("请在连接配置中填写登录用户名。"));
     return false;
   }
 
   const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
   if (fd < 0) {
-    emit errorMsg(QStringLiteral("Socket 创建失败: ") +
-                  socketErrorString(socketLastError()));
+    const int error = socketLastError();
+    reportConnectionFailure(
+        QStringLiteral("无法创建网络连接"),
+        QStringLiteral("系统资源不足或网络栈异常，请稍后重试。"),
+        socketErrorString(error));
     return false;
   }
   sock.store(fd);
@@ -215,6 +408,14 @@ bool SFTPClient::connectToHost() {
   QHostAddress address;
   if (!address.setAddress(hostName)) {
     const QHostInfo hostInfo = QHostInfo::fromName(hostName);
+    if (hostInfo.error() != QHostInfo::NoError) {
+      reportConnectionFailure(
+          QStringLiteral("无法解析主机名“%1”").arg(hostName),
+          QStringLiteral(
+              "请检查主机地址拼写和 DNS 设置，或直接使用 IPv4 地址连接。"),
+          hostInfo.errorString());
+      return false;
+    }
     for (const QHostAddress &candidate : hostInfo.addresses()) {
       if (candidate.protocol() == QAbstractSocket::IPv4Protocol) {
         address = candidate;
@@ -222,13 +423,19 @@ bool SFTPClient::connectToHost() {
       }
     }
     if (address.isNull()) {
-      emit errorMsg(QStringLiteral("无法解析主机地址 %1（当前仅支持 IPv4）")
-                        .arg(hostName));
+      reportConnectionFailure(
+          QStringLiteral("无法解析主机名“%1”").arg(hostName),
+          QStringLiteral(
+              "解析结果中没有可用的 IPv4 地址；当前版本暂不支持 IPv6，"
+              "请改用服务器的 IPv4 地址。"));
       return false;
     }
   }
   if (address.protocol() != QAbstractSocket::IPv4Protocol) {
-    emit errorMsg(QStringLiteral("暂不支持 IPv6 地址: ") + hostName);
+    reportConnectionFailure(
+        QStringLiteral("暂不支持 IPv6 地址"),
+        QStringLiteral("请改用服务器的 IPv4 地址；IPv6 连接将在后续版本支持。"),
+        hostName);
     return false;
   }
 
@@ -250,8 +457,10 @@ bool SFTPClient::connectToHost() {
         (error == EINPROGRESS || error == EWOULDBLOCK);
 #endif
     if (!inProgress) {
-      emit errorMsg(QStringLiteral("网络连接失败: ") +
-                    socketErrorString(error));
+      QString reason;
+      QString hint;
+      describeSocketFailure(error, &reason, &hint);
+      reportConnectionFailure(reason, hint, socketErrorString(error));
       return false;
     }
 
@@ -263,12 +472,22 @@ bool SFTPClient::connectToHost() {
     timeout.tv_usec = 0;
     const int selected = select(fd + 1, nullptr, &writeSet, nullptr, &timeout);
     if (selected == 0) {
-      emit errorMsg(QStringLiteral("网络连接超时!"));
+      reportConnectionFailure(
+          QStringLiteral("连接超时"),
+          QStringLiteral(
+              "目标主机在 30 秒内没有响应。请检查网络连通性、防火墙规则，"
+              "或确认端口是否开放。"),
+          QStringLiteral("连接 %1:%2 超时")
+              .arg(hostName)
+              .arg(connectInfo.port));
       return false;
     }
     if (selected < 0) {
-      emit errorMsg(QStringLiteral("网络连接失败: ") +
-                    socketErrorString(socketLastError()));
+      const int error = socketLastError();
+      QString reason;
+      QString hint;
+      describeSocketFailure(error, &reason, &hint);
+      reportConnectionFailure(reason, hint, socketErrorString(error));
       return false;
     }
 
@@ -282,9 +501,12 @@ bool SFTPClient::connectToHost() {
                    reinterpret_cast<char *>(&socketError),
                    &socketErrorLength) != 0 ||
         socketError != 0) {
-      emit errorMsg(QStringLiteral("网络连接失败: ") +
-                    socketErrorString(socketError != 0 ? socketError
-                                                       : socketLastError()));
+      const int error =
+          socketError != 0 ? socketError : socketLastError();
+      QString reason;
+      QString hint;
+      describeSocketFailure(error, &reason, &hint);
+      reportConnectionFailure(reason, hint, socketErrorString(error));
       return false;
     }
   }
@@ -295,7 +517,9 @@ bool SFTPClient::connectToHost() {
 bool SFTPClient::openSession() {
   session = libssh2_session_init();
   if (!session) {
-    emit errorMsg(QStringLiteral("创建 SSH 会话失败"));
+    reportConnectionFailure(
+        QStringLiteral("无法创建 SSH 会话"),
+        QStringLiteral("SSH 组件初始化失败，请重启应用后重试。"));
     return false;
   }
   libssh2_session_set_blocking(session, 0);
@@ -304,7 +528,11 @@ bool SFTPClient::openSession() {
   const int rc = runWithRetry(
       [this]() { return libssh2_session_handshake(session, sock.load()); });
   if (rc != 0) {
-    emit errorMsg(QStringLiteral("SSH 握手失败: ") + lastErrorString());
+    const QString sessionText = lastErrorString();
+    QString reason;
+    QString hint;
+    describeHandshakeFailure(rc, sessionText, &reason, &hint);
+    reportConnectionFailure(reason, hint, sessionText);
     return false;
   }
   return true;
@@ -331,18 +559,28 @@ bool SFTPClient::auth() {
           privateKey.constData(), passPhrase.constData());
     });
   } else {
-    emit errorMsg(QStringLiteral("未知的认证类型: %1")
-                      .arg(connectInfo.authType));
+    reportConnectionFailure(
+        QStringLiteral("未知的认证方式"),
+        QStringLiteral("请在连接配置中选择密码认证或公钥认证。"),
+        QStringLiteral("认证类型：%1").arg(connectInfo.authType));
     return false;
   }
 
   if (rc != 0) {
-    const QString detail = lastErrorString();
-    emit errorMsg(detail.isEmpty()
-                      ? QStringLiteral("认证失败（错误码 %1）").arg(rc)
-                      : QStringLiteral("认证失败: %1（错误码 %2）")
-                            .arg(detail)
-                            .arg(rc));
+    QString reason;
+    QString hint;
+    if (authType == AuthType::Password) {
+      describePasswordAuthFailure(rc, &reason, &hint);
+    } else {
+      describePublicKeyAuthFailure(rc, &reason, &hint);
+    }
+    QString detail = lastErrorString();
+    if (detail.isEmpty()) {
+      detail = QStringLiteral("libssh2 错误码：%1").arg(rc);
+    } else {
+      detail = QStringLiteral("libssh2 错误码：%1\n%2").arg(rc).arg(detail);
+    }
+    reportConnectionFailure(reason, hint, detail);
     return false;
   }
   emit authSuccess();
@@ -350,7 +588,7 @@ bool SFTPClient::auth() {
 }
 
 bool SFTPClient::initSftpSession() {
-  runWithRetry([this]() {
+  const int rc = runWithRetry([this]() {
     sftp_session = libssh2_sftp_init(session);
     if (sftp_session) {
       return 0;
@@ -360,7 +598,20 @@ bool SFTPClient::initSftpSession() {
   });
 
   if (!sftp_session) {
-    emit errorMsg(QStringLiteral("初始化 SFTP 会话失败: ") + lastErrorString());
+    if (rc == -1 || rc == LIBSSH2_ERROR_TIMEOUT ||
+        rc == LIBSSH2_ERROR_SOCKET_TIMEOUT) {
+      reportConnectionFailure(
+          QStringLiteral("初始化 SFTP 会话超时"),
+          QStringLiteral("服务器没有及时响应 SFTP 初始化请求，请检查网络状况后重试。"),
+          lastErrorString());
+    } else {
+      reportConnectionFailure(
+          QStringLiteral("无法启动 SFTP 会话"),
+          QStringLiteral(
+              "服务器可能未启用 SFTP 子系统（sshd 的 Subsystem sftp），"
+              "或该账号没有访问 SFTP 的权限。"),
+          lastErrorString());
+    }
     return false;
   }
 
@@ -459,6 +710,15 @@ void SFTPClient::cancelTransfer() { transferCancelRequested.store(true); }
 
 QString SFTPClient::transferCancelledMessage() {
   return QStringLiteral("传输已取消");
+}
+
+void SFTPClient::reportConnectionFailure(const QString &reason,
+                                         const QString &hint,
+                                         const QString &detail) {
+  if (stopRequested.load()) {
+    return;
+  }
+  emit connectionFailed(reason, hint, detail);
 }
 
 QString SFTPClient::lastErrorString() const {

@@ -2,8 +2,10 @@
 
 #include <QCloseEvent>
 #include <QDebug>
+#include <QPointer>
 #include <QResizeEvent>
 
+#include "components/connectionstatusoverlay.h"
 #include "sshclient.h"
 #include "terminal/terminalsettings.h"
 #include "terminal/termwidget.h"
@@ -51,6 +53,14 @@ NativeConsole::NativeConsole(QWidget *parent, ConnectInfo *info)
   connect(terminal_, &TerminalWidget::titleChanged, this,
           [this](const QString &title) { setWindowTitle(title); });
 
+  statusOverlay_ = new ConnectionStatusOverlay(this);
+  statusOverlay_->setGeometry(rect());
+  statusOverlay_->raise();
+  connect(statusOverlay_, &ConnectionStatusOverlay::retryRequested, this,
+          [this]() { startSession(); });
+  connect(statusOverlay_, &ConnectionStatusOverlay::closeRequested, this,
+          [this]() { emit closeRequested(); });
+
   terminal_->setFocus();
   startSession();
 }
@@ -62,6 +72,9 @@ void NativeConsole::resizeEvent(QResizeEvent *event) {
   if (terminal_) {
     terminal_->setGeometry(rect());
   }
+  if (statusOverlay_) {
+    statusOverlay_->setGeometry(rect());
+  }
 }
 
 void NativeConsole::closeEvent(QCloseEvent *event) {
@@ -69,7 +82,21 @@ void NativeConsole::closeEvent(QCloseEvent *event) {
   event->accept();
 }
 
+QString NativeConsole::connectionLabel() const {
+  const QString host = connectInfo_.hostName.trimmed();
+  if (connectInfo_.username.trimmed().isEmpty()) {
+    return QStringLiteral("%1:%2").arg(host).arg(connectInfo_.port);
+  }
+  return QStringLiteral("%1@%2:%3")
+      .arg(connectInfo_.username.trimmed())
+      .arg(host)
+      .arg(connectInfo_.port);
+}
+
 void NativeConsole::stopSession() {
+  if (statusOverlay_) {
+    statusOverlay_->hideOverlay();
+  }
   if (!sshClient_) {
     return;
   }
@@ -81,21 +108,10 @@ void NativeConsole::stopSession() {
   delete client;
 }
 
-void NativeConsole::appendNotice(const QString &text, const char *color) {
-  if (!terminal_) {
-    return;
-  }
-  QByteArray line = "\r\n\x1b[";
-  line += color;
-  line += "m";
-  line += text.toUtf8();
-  line += "\x1b[0m\r\n";
-  terminal_->feed(line);
-}
-
 void NativeConsole::startSession() {
   stopSession();
   terminal_->clearScrollback();
+  statusOverlay_->showConnecting(connectionLabel());
 
   if (connectInfo_.authType == 2) {
     sshClient_ = new SSHClient(
@@ -107,36 +123,49 @@ void NativeConsole::startSession() {
                                QString::number(connectInfo_.port),
                                connectInfo_.username, connectInfo_.password);
   }
+  SSHClient *client = sshClient_;
+  QPointer<SSHClient> clientGuard(client);
 
   // Applied inside open_channel() when the pty is requested.
-  sshClient_->setTerminalType(TerminalSettings::instance()->termType());
-  sshClient_->pty_rows = terminal_->rows();
-  sshClient_->pty_cols = terminal_->columns();
-  sshClient_->setChannelRequestPtySize(terminal_->rows(), terminal_->columns());
+  client->setTerminalType(TerminalSettings::instance()->termType());
+  client->pty_rows = terminal_->rows();
+  client->pty_cols = terminal_->columns();
+  client->setChannelRequestPtySize(terminal_->rows(), terminal_->columns());
 
-  connect(sshClient_, &SSHClient::channelDataBytes, terminal_,
+  connect(client, &SSHClient::channelDataBytes, terminal_,
           &TerminalWidget::feed, Qt::QueuedConnection);
-  connect(sshClient_, &SSHClient::openChannelSuccess, this, [this]() {
-    channelOpen_ = true;
-    // Push the size the widget settled on while the session was connecting.
-    if (sshClient_) {
-      sshClient_->setChannelRequestPtySize(terminal_->rows(),
-                                           terminal_->columns());
-    }
-  });
-  connect(sshClient_, &SSHClient::errorMsg, this,
-          [this](const QString &message) { appendNotice(message, "31"); },
+  connect(client, &SSHClient::openChannelSuccess, this,
+          [this, clientGuard]() {
+            SSHClient *session = clientGuard.data();
+            if (!session || sshClient_ != session) {
+              return;
+            }
+            channelOpen_ = true;
+            statusOverlay_->hideOverlay();
+            terminal_->setFocus();
+            // Push the size the widget settled on while the session was
+            // connecting.
+            session->setChannelRequestPtySize(terminal_->rows(),
+                                              terminal_->columns());
+          });
+  connect(client, &SSHClient::errorMsg, this,
+          [this, clientGuard](const QString &reason, const QString &hint,
+                              const QString &detail) {
+            if (!clientGuard || sshClient_ != clientGuard.data()) {
+              return;
+            }
+            statusOverlay_->showFailure(connectionLabel(), reason, hint, detail);
+          },
           Qt::QueuedConnection);
-  connect(sshClient_, &SSHClient::disconnected, this,
-          [this]() {
+  connect(client, &SSHClient::disconnected, this,
+          [this, clientGuard](const QString &reason) {
+            if (!clientGuard || sshClient_ != clientGuard.data()) {
+              return;
+            }
             channelOpen_ = false;
-            appendNotice(QStringLiteral("连接已关闭，可重新打开该会话"), "31");
+            statusOverlay_->showDisconnected(connectionLabel(), reason);
           },
           Qt::QueuedConnection);
 
-  appendNotice(QStringLiteral("正在连接 %1:%2 ...")
-                   .arg(connectInfo_.hostName)
-                   .arg(connectInfo_.port),
-               "36");
-  sshClient_->start();
+  client->start();
 }

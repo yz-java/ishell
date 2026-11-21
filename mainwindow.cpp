@@ -121,7 +121,15 @@ void MainWindow::on_tabWidget_tabCloseRequested(int index) {
 
 void MainWindow::openSSHConnect(ConnectInfo connectInfo) {
   int count = ui->tabWidget->count();
-  QWidget *console = new NativeConsole(this, &connectInfo);
+  NativeConsole *console = new NativeConsole(this, &connectInfo);
+  // The status card offers a "关闭标签页" action; route it through the same
+  // path as the tab close button so the session is torn down exactly once.
+  connect(console, &NativeConsole::closeRequested, this, [this, console]() {
+    const int index = ui->tabWidget->indexOf(console);
+    if (index > 0) {
+      on_tabWidget_tabCloseRequested(index);
+    }
+  });
   ui->tabWidget->insertTab(count, console, QIcon(":/icons/console.png"),
                            connectInfo.name + "-ssh");
 
@@ -184,6 +192,13 @@ void MainWindow::openRDPConnect(ConnectInfo connectInfo) {
 
 void MainWindow::openSFTPConnect(ConnectInfo connectInfo) {
   SftpDialog *sftpDialog = new SftpDialog(this, connectInfo);
+  connect(sftpDialog, &SftpDialog::closeRequested, this,
+          [this, sftpDialog]() {
+            const int index = ui->tabWidget->indexOf(sftpDialog);
+            if (index > 0) {
+              on_tabWidget_tabCloseRequested(index);
+            }
+          });
   sftpDialog->setProperty("type", "sftp");
   //  sftpDialog->show();
   int count = ui->tabWidget->count();

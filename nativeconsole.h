@@ -5,6 +5,7 @@
 
 #include "connectinfo.h"
 
+class ConnectionStatusOverlay;
 class SSHClient;
 class TerminalWidget;
 
@@ -19,18 +20,23 @@ class NativeConsole : public QWidget {
 
   SSHClient *sshClient() const { return sshClient_; }
 
+ signals:
+  // Emitted when the user chooses to close the tab from the status card.
+  void closeRequested();
+
  protected:
   void closeEvent(QCloseEvent *event) override;
   void resizeEvent(QResizeEvent *event) override;
 
  private:
   void startSession();
-  void appendNotice(const QString &text, const char *color);
   void stopSession();
+  QString connectionLabel() const;
 
   ConnectInfo connectInfo_;
   SSHClient *sshClient_ = nullptr;
   TerminalWidget *terminal_ = nullptr;
+  ConnectionStatusOverlay *statusOverlay_ = nullptr;
   bool channelOpen_ = false;
 };
 
