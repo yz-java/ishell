@@ -66,9 +66,10 @@ void SftpDialog::initUi() {
   treeView->setHeaderLabels(QStringList() << tr("目录"));
   treeView->setItemsExpandable(true);
   treeView->setColumnWidth(0, 220);
+  treeView->setIconSize(QSize(18, 18));
 
   QFont font;
-  font.setPointSize(12);
+  font.setPointSize(10);
   treeView->setFont(font);
 
   rootItem = new QTreeWidgetItem(treeView);

@@ -5,6 +5,8 @@
 #include <QTreeView>
 #include <QTreeWidgetItem>
 
+class QLineEdit;
+
 #include "backupandrecoverydialog.h"
 #include "common.h"
 #include "components/confirmdialog.h"
@@ -22,13 +24,23 @@ class ConnectManagerUI : public QWidget {
   Q_OBJECT
 
  public:
-  explicit ConnectManagerUI(QWidget* parent = nullptr);
+  enum class Mode { Full, Sidebar };
+
+  explicit ConnectManagerUI(QWidget* parent = nullptr,
+                            Mode mode = Mode::Full);
   ~ConnectManagerUI();
   void createNewGroup();
   void createNewServer();
+  // 重新从数据库加载资产树（例如完整资产管理弹窗关闭后同步侧边栏）。
+  void refreshAssets();
 
  private:
+  void applyFilter(const QString &text);
+  bool filterItem(QTreeWidgetItem* item, const QString &needle);
+
   //  Ui::ConnectManagerUI* ui;
+  Mode mode_ = Mode::Full;
+  QLineEdit* searchEdit_ = nullptr;
   QTreeWidgetItem* rootItem;
   QTreeWidget* treeView;
   BackupAndRecoveryDialog* backupAndRecoveryDialog;
@@ -53,6 +65,8 @@ class ConnectManagerUI : public QWidget {
   void popMenu(const QPoint& p);
 
  signals:
+  void hideSidebarRequested();
+
   void openSSHConnect(ConnectInfo connectInfo);
 
   void openVNCConnect(ConnectInfo connectInfo);

@@ -31,6 +31,8 @@ add_library(ishell_terminal STATIC
   terminalsettings.h
   terminalsettingsdialog.cpp
   terminalsettingsdialog.h
+  ptyprocess.cpp
+  ptyprocess.h
 )
 
 target_include_directories(ishell_terminal PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
@@ -38,6 +40,10 @@ target_link_libraries(ishell_terminal PUBLIC
   vterm_static
   Qt${QT_VERSION_MAJOR}::Widgets
 )
+if(UNIX AND NOT APPLE)
+  # forkpty() lives in libutil on Linux.
+  target_link_libraries(ishell_terminal PUBLIC util)
+endif()
 set_target_properties(ishell_terminal PROPERTIES
   CXX_STANDARD 11
   CXX_STANDARD_REQUIRED ON
@@ -46,8 +52,6 @@ set_target_properties(ishell_terminal PROPERTIES
 # Demo / smoke-test application (no SSH required).
 add_executable(term-demo
   demo/main.cpp
-  demo/ptyprocess.cpp
-  demo/ptyprocess.h
 )
 target_include_directories(term-demo PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(term-demo PRIVATE

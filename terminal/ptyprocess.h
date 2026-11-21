@@ -17,7 +17,9 @@ class PtyProcess : public QObject {
   ~PtyProcess() override;
 
   bool start(const QString &program, const QStringList &arguments, int columns,
-             int rows);
+             int rows,
+             const QString &termType = QStringLiteral("xterm-256color"),
+             const QString &workingDirectory = QString());
   bool isRunning() const { return masterFd_ >= 0; }
 
  public slots:

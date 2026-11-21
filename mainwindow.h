@@ -4,8 +4,12 @@
 #include <QMainWindow>
 
 #include "common.h"
-#include "connectmanagerui.h"
-#include "welcomewidget.h"
+#include "connectinfo.h"
+
+class ConnectManagerUI;
+class QAction;
+class QSplitter;
+class QToolButton;
 #ifdef WIN32
 #pragma execution_character_set("utf-8")
 #endif
@@ -44,11 +48,19 @@ class MainWindow : public QMainWindow {
 
   void openSFTPConnect(ConnectInfo connectInfo);
 
+  void openAssetManager();
+
  private:
   Ui::MainWindow *ui;
-  ConnectManagerUI *connectManagerUI;
   int currentIndex;
+  ConnectManagerUI *assetSidebar_ = nullptr;
+  QSplitter *mainSplitter_ = nullptr;
+  QAction *sidebarAction_ = nullptr;
+  QToolButton *sidebarToggleButton_ = nullptr;
+  int sidebarWidth_ = 280;
   void initUI();
+  void openLocalTerminal();
+  void setSidebarVisible(bool visible);
 };
 #endif  // MAINWINDOW_H
 

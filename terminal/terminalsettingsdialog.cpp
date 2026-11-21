@@ -11,6 +11,7 @@
 #include <QPixmap>
 #include <QPushButton>
 #include <QSpinBox>
+#include <QStyle>
 #include <QVBoxLayout>
 
 #include "terminalsettings.h"
@@ -94,11 +95,11 @@ TerminalSettingsDialog::TerminalSettingsDialog(QWidget *parent) : QDialog(parent
 
   termHint_ = new QLabel(this);
   termHint_->setWordWrap(true);
-  termHint_->setStyleSheet(QStringLiteral("color: #6b7480;"));
+  termHint_->setStyleSheet(QStringLiteral("color: #64748b;"));
   layout->addWidget(termHint_);
 
   scrollbackHint_ = new QLabel(this);
-  scrollbackHint_->setStyleSheet(QStringLiteral("color: #6b7480;"));
+  scrollbackHint_->setStyleSheet(QStringLiteral("color: #64748b;"));
   layout->addWidget(scrollbackHint_);
 
   auto *previewTitle = new QLabel(tr("预览"), this);
@@ -118,6 +119,12 @@ TerminalSettingsDialog::TerminalSettingsDialog(QWidget *parent) : QDialog(parent
       QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
   QPushButton *resetButton = buttons->addButton(tr("恢复默认"),
                                                 QDialogButtonBox::ResetRole);
+  if (QPushButton *okButton = buttons->button(QDialogButtonBox::Ok)) {
+    okButton->setDefault(true);
+    okButton->setProperty("primary", true);
+    okButton->style()->unpolish(okButton);
+    okButton->style()->polish(okButton);
+  }
   connect(buttons, &QDialogButtonBox::accepted, this, &TerminalSettingsDialog::accept);
   connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
   connect(resetButton, &QPushButton::clicked, this,

@@ -1,5 +1,7 @@
 ﻿#include "confirmdialog.h"
 
+#include "../apptheme.h"
+
 #include <QLineEdit>
 #include <QPushButton>
 #include <QVBoxLayout>
@@ -33,6 +35,8 @@ ConfirmDialog::ConfirmDialog(QWidget *parent, QString title,
   connect(cancelButton, &QPushButton::clicked, [=]() { this->close(); });
   okButton = new QPushButton(okButtonName, this);
   okButton->setAutoDefault(true);
+  okButton->setDefault(true);
+  markPrimaryButton(okButton);
   connect(okButton, &QPushButton::clicked, [=]() {
     emit confirmEditEvent(inputEdit->text());
     this->close();

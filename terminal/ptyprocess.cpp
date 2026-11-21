@@ -38,13 +38,16 @@ PtyProcess::~PtyProcess() {
 }
 
 bool PtyProcess::start(const QString &program, const QStringList &arguments,
-                       int columns, int rows) {
+                       int columns, int rows, const QString &termType,
+                       const QString &workingDirectory) {
 #ifdef Q_OS_UNIX
   if (isRunning()) {
     return false;
   }
 
   QByteArray programBytes = program.toLocal8Bit();
+  QByteArray termBytes = termType.toLocal8Bit();
+  QByteArray workingDirectoryBytes = workingDirectory.toLocal8Bit();
   QVector<QByteArray> argumentBytes;
   argumentBytes.append(programBytes);
   for (const QString &argument : arguments) {
@@ -69,8 +72,12 @@ bool PtyProcess::start(const QString &program, const QStringList &arguments,
 
   if (pid == 0) {
     // Child: only async-signal-safe work until execvp().
-    ::setenv("TERM", "xterm-256color", 1);
+    ::setenv("TERM", termBytes.constData(), 1);
     ::setenv("COLORTERM", "truecolor", 1);
+    if (!workingDirectoryBytes.isEmpty() &&
+        ::chdir(workingDirectoryBytes.constData()) != 0) {
+      // Keep the inherited working directory if the home path is unavailable.
+    }
     ::execvp(programBytes.constData(), argv.data());
     ::_exit(127);
   }
@@ -90,6 +97,8 @@ bool PtyProcess::start(const QString &program, const QStringList &arguments,
   Q_UNUSED(arguments);
   Q_UNUSED(columns);
   Q_UNUSED(rows);
+  Q_UNUSED(termType);
+  Q_UNUSED(workingDirectory);
   return false;
 #endif
 }

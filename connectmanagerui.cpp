@@ -1,20 +1,90 @@
 ﻿#include "connectmanagerui.h"
 
+#include <QAbstractItemView>
 #include <QAction>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMenu>
+#include <QMessageBox>
 #include <QMovie>
+#include <QPushButton>
+#include <QStyle>
+#include <QToolButton>
+#include <QVBoxLayout>
 
 #include "connecteditui.h"
 #include "db/connectdao.h"
-#include "mylabel.h"
 #include "sftpdialog.h"
 #include "ui_connectmanagerui.h"
 
-ConnectManagerUI::ConnectManagerUI(QWidget *parent)
-    : QWidget(parent)
+namespace {
+
+bool confirmDelete(QWidget *parent, const QString &title,
+                   const QString &text) {
+  QMessageBox box(QMessageBox::Warning, title, text, QMessageBox::NoButton,
+                  parent);
+  box.setTextFormat(Qt::PlainText);
+
+  QPushButton *deleteButton =
+      box.addButton(QStringLiteral("删除"), QMessageBox::DestructiveRole);
+  QPushButton *cancelButton =
+      box.addButton(QStringLiteral("取消"), QMessageBox::RejectRole);
+
+  deleteButton->setProperty("danger", true);
+  deleteButton->style()->unpolish(deleteButton);
+  deleteButton->style()->polish(deleteButton);
+
+  box.setDefaultButton(cancelButton);
+  box.setEscapeButton(cancelButton);
+  box.exec();
+  return box.clickedButton() == deleteButton;
+}
+
+QToolButton *createSidebarButton(const QString &iconPath,
+                                 const QString &tooltip, QWidget *parent) {
+  QToolButton *button = new QToolButton(parent);
+  button->setObjectName(QStringLiteral("sidebarIconButton"));
+  button->setIcon(QIcon(iconPath));
+  button->setIconSize(QSize(18, 18));
+  button->setToolTip(tooltip);
+  button->setAutoRaise(true);
+  button->setCursor(Qt::PointingHandCursor);
+  button->setFixedSize(28, 28);
+  return button;
+}
+
+QString assetToolTip(const ConnectInfo &info) {
+  QString tip = info.name;
+  if (!info.username.isEmpty()) {
+    tip += QStringLiteral("\n%1@%2").arg(info.username, info.hostName);
+  } else if (!info.hostName.isEmpty()) {
+    tip += QStringLiteral("\n") + info.hostName;
+  }
+  if (info.port > 0) {
+    tip += QStringLiteral(":%1").arg(info.port);
+  }
+  return tip;
+}
+
+QToolButton *createQuickAction(const QString &text, const QString &iconPath,
+                               QWidget *parent) {
+  QToolButton *button = new QToolButton(parent);
+  button->setObjectName(QStringLiteral("quickAction"));
+  button->setText(text);
+  button->setIcon(QIcon(iconPath));
+  button->setIconSize(QSize(30, 30));
+  button->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+  button->setCursor(Qt::PointingHandCursor);
+  button->setFixedSize(118, 82);
+  return button;
+}
+
+}  // namespace
+
+ConnectManagerUI::ConnectManagerUI(QWidget *parent, Mode mode)
+    : QWidget(parent), mode_(mode)
 //    ui(new Ui::ConnectManagerUI)
 {
   //    ui->setupUi(this);
@@ -24,57 +94,103 @@ ConnectManagerUI::ConnectManagerUI(QWidget *parent)
   //    setFixedSize(600, 300);
 
   backupAndRecoveryDialog = new BackupAndRecoveryDialog(this);
-  QVBoxLayout *rootlayout = new QVBoxLayout();
+  connect(backupAndRecoveryDialog, &QDialog::finished, this,
+          [this](int) { refreshTreeWidget(); });
+  const bool sidebarMode = (mode_ == Mode::Sidebar);
 
-  QHBoxLayout *hlayout = new QHBoxLayout();
+  QVBoxLayout *rootlayout = new QVBoxLayout(this);
+  if (sidebarMode) {
+    setObjectName(QStringLiteral("assetSidebar"));
+    rootlayout->setContentsMargins(12, 10, 12, 12);
+    rootlayout->setSpacing(8);
 
-  QVBoxLayout *vAddFolderlayout = new QVBoxLayout();
-  MyLabel *folderlabel = new MyLabel();
-  connect(folderlabel, &MyLabel::click, [=]() { createNewGroup(); });
-  QPixmap folderpixmap(":/icons/folder.png");
-  QSize sz(25, 25);
-  folderpixmap = folderpixmap.scaled(sz, Qt::KeepAspectRatio);
-  folderlabel->setPixmap(folderpixmap);
-  folderlabel->show();
-  MyLabel *grouplabel = new MyLabel("新建组");
-  connect(grouplabel, &MyLabel::click, [=]() { createNewGroup(); });
-  vAddFolderlayout->addWidget(folderlabel, 0, Qt::AlignCenter);
-  vAddFolderlayout->addWidget(grouplabel, 0, Qt::AlignCenter);
+    QHBoxLayout *headerLayout = new QHBoxLayout;
+    headerLayout->setContentsMargins(0, 0, 0, 0);
+    headerLayout->setSpacing(2);
 
-  QVBoxLayout *vBackUplayout = new QVBoxLayout();
-  MyLabel *backupImagelabel = new MyLabel();
-  connect(backupImagelabel, &MyLabel::click,
-          [=]() { backupAndRecoveryDialog->show(); });
-  QPixmap backuppixmap(":/icons/backup_recovery.png");
-  backuppixmap = backuppixmap.scaled(sz, Qt::KeepAspectRatio);
-  backupImagelabel->setPixmap(backuppixmap);
-  backupImagelabel->show();
-  MyLabel *backuplabel = new MyLabel("备份/恢复");
-  connect(backuplabel, &MyLabel::click,
-          [=]() { backupAndRecoveryDialog->show(); });
-  vBackUplayout->addWidget(backupImagelabel, 0, Qt::AlignCenter);
-  vBackUplayout->addWidget(backuplabel, 0, Qt::AlignCenter);
+    QLabel *titleLabel = new QLabel(tr("资产"), this);
+    titleLabel->setObjectName(QStringLiteral("sidebarTitle"));
+    headerLayout->addWidget(titleLabel);
+    headerLayout->addStretch(1);
 
-  QVBoxLayout *vAddServerlayout = new QVBoxLayout();
-  MyLabel *refreshIconlabel = new MyLabel();
-  connect(refreshIconlabel, &MyLabel::click,
-          [=]() { this->refreshTreeWidget(); });
-  QPixmap refreshpixmap(":/icons/refresh.png");
-  refreshpixmap = refreshpixmap.scaled(sz, Qt::KeepAspectRatio);
-  refreshIconlabel->setPixmap(refreshpixmap);
-  refreshIconlabel->show();
-  MyLabel *refreshlabel = new MyLabel("刷新");
-  connect(refreshlabel, &MyLabel::click, [=]() { this->refreshTreeWidget(); });
-  vAddServerlayout->addWidget(refreshIconlabel, 0, Qt::AlignCenter);
-  vAddServerlayout->addWidget(refreshlabel, 0, Qt::AlignCenter);
+    QToolButton *newGroupButton = createSidebarButton(
+        QStringLiteral(":/icons/folder.png"), tr("新建组"), this);
+    connect(newGroupButton, &QToolButton::clicked, this,
+            [this]() { createNewGroup(); });
+    QToolButton *backupButton = createSidebarButton(
+        QStringLiteral(":/icons/backup_recovery.png"), tr("备份/恢复"), this);
+    connect(backupButton, &QToolButton::clicked, this,
+            [this]() { backupAndRecoveryDialog->show(); });
+    QToolButton *refreshButton = createSidebarButton(
+        QStringLiteral(":/icons/refresh.png"), tr("刷新"), this);
+    connect(refreshButton, &QToolButton::clicked, this,
+            [this]() { refreshTreeWidget(); });
+    QToolButton *hideButton = createSidebarButton(
+        QStringLiteral(":/icons/sidebar_hide.png"), tr("隐藏侧边栏"), this);
+    connect(hideButton, &QToolButton::clicked, this,
+            [this]() { emit hideSidebarRequested(); });
 
-  hlayout->addLayout(vAddFolderlayout);
-  hlayout->addLayout(vBackUplayout);
-  hlayout->addLayout(vAddServerlayout);
+    headerLayout->addWidget(newGroupButton);
+    headerLayout->addWidget(backupButton);
+    headerLayout->addWidget(refreshButton);
+    headerLayout->addWidget(hideButton);
+    rootlayout->addLayout(headerLayout);
 
-  rootlayout->addLayout(hlayout);
+    searchEdit_ = new QLineEdit(this);
+    searchEdit_->setObjectName(QStringLiteral("assetSearch"));
+    searchEdit_->setPlaceholderText(tr("搜索名称、用户或主机..."));
+    searchEdit_->setClearButtonEnabled(true);
+    rootlayout->addWidget(searchEdit_);
+    connect(searchEdit_, &QLineEdit::textChanged, this,
+            [this](const QString &text) { applyFilter(text); });
+  } else {
+    rootlayout->setContentsMargins(18, 16, 18, 16);
+    rootlayout->setSpacing(12);
+
+    QLabel *titleLabel = new QLabel(tr("资产管理"), this);
+    titleLabel->setObjectName(QStringLiteral("pageTitle"));
+    QLabel *subtitleLabel =
+        new QLabel(tr("双击打开 SSH，右键管理连接、分组与文件管理"), this);
+    subtitleLabel->setObjectName(QStringLiteral("pageSubtitle"));
+    rootlayout->addWidget(titleLabel);
+    rootlayout->addWidget(subtitleLabel);
+
+    QHBoxLayout *hlayout = new QHBoxLayout;
+    hlayout->setContentsMargins(0, 4, 0, 4);
+    hlayout->setSpacing(12);
+
+    QToolButton *newGroupButton =
+        createQuickAction(tr("新建组"), QStringLiteral(":/icons/folder.png"),
+                          this);
+    connect(newGroupButton, &QToolButton::clicked, this,
+            [this]() { createNewGroup(); });
+
+    QToolButton *backupButton = createQuickAction(
+        tr("备份/恢复"), QStringLiteral(":/icons/backup_recovery.png"), this);
+    connect(backupButton, &QToolButton::clicked, this,
+            [this]() { backupAndRecoveryDialog->show(); });
+
+    QToolButton *refreshButton = createQuickAction(
+        tr("刷新"), QStringLiteral(":/icons/refresh.png"), this);
+    connect(refreshButton, &QToolButton::clicked, this,
+            [this]() { refreshTreeWidget(); });
+
+    hlayout->addWidget(newGroupButton);
+    hlayout->addWidget(backupButton);
+    hlayout->addWidget(refreshButton);
+    hlayout->addStretch(1);
+    rootlayout->addLayout(hlayout);
+  }
 
   treeView = new QTreeWidget(this);
+  treeView->setObjectName(QStringLiteral("assetTree"));
+  treeView->setAlternatingRowColors(true);
+  treeView->setUniformRowHeights(true);
+  treeView->setAnimated(true);
+  treeView->setIconSize(QSize(20, 20));
+  treeView->setIndentation(sidebarMode ? 14 : 18);
+  treeView->setSelectionMode(QAbstractItemView::SingleSelection);
+  treeView->setEditTriggers(QAbstractItemView::NoEditTriggers);
   treeView->setContextMenuPolicy(Qt::CustomContextMenu);
   connect(treeView, &QTreeWidget::itemClicked,
           [&](QTreeWidgetItem *item, int column) {
@@ -93,7 +209,6 @@ ConnectManagerUI::ConnectManagerUI(QWidget *parent)
             qDebug() << "双击";
             ConnectInfo info = getConnectInfo(item);
             if (info.parentId != 0) {
-              this->hide();
               emit openSSHConnect(info);
             }
           });
@@ -104,21 +219,36 @@ ConnectManagerUI::ConnectManagerUI(QWidget *parent)
   connect(treeView, SIGNAL(customContextMenuRequested(const QPoint &)), this,
           SLOT(popMenu(const QPoint &)));
 
-  treeView->setColumnWidth(0, 200);
-  treeView->setColumnWidth(1, 150);
-  treeView->setColumnCount(8);  //设置列
-  treeView->hideColumn(4);
-  treeView->hideColumn(5);
-  treeView->setHeaderLabels(QStringList() << "名称"
-                                          << "用户名"
-                                          << "Host"
-                                          << "SSH端口"
-                                          << "id"
-                                          << "parent_id"
-                                          << "VNC端口"
-                                          << "RDP端口");
-  rootlayout->addWidget(treeView);
-  this->setLayout(rootlayout);
+  treeView->setColumnCount(8);  // 隐藏列仍保存 id/parent_id 等数据。
+  if (sidebarMode) {
+    treeView->setHeaderHidden(true);
+    treeView->setRootIsDecorated(true);
+    for (int column = 1; column < 8; ++column) {
+      treeView->hideColumn(column);
+    }
+    treeView->setColumnWidth(0, 200);
+  } else {
+    treeView->hideColumn(4);
+    treeView->hideColumn(5);
+    treeView->setHeaderLabels(QStringList() << "名称"
+                                            << "用户名"
+                                            << "Host"
+                                            << "SSH端口"
+                                            << "id"
+                                            << "parent_id"
+                                            << "VNC端口"
+                                            << "RDP端口");
+    treeView->setColumnWidth(0, 200);
+    treeView->setColumnWidth(1, 150);
+    treeView->header()->setStretchLastSection(true);
+  }
+  rootlayout->addWidget(treeView, 1);
+
+  if (sidebarMode) {
+    QLabel *hint = new QLabel(tr("双击打开 · 右键管理"), this);
+    hint->setObjectName(QStringLiteral("sidebarHint"));
+    rootlayout->addWidget(hint);
+  }
 
   this->refreshTreeWidget();
 }
@@ -130,6 +260,7 @@ void ConnectManagerUI::createNewGroup() {
     group2->setText(0, "新建文件夹");
     group2->setIcon(0, QIcon(":/icons/folder.png"));
     group2->setText(4, QString::number(id));
+    group2->setToolTip(0, QStringLiteral("新建文件夹"));
   }
 
   //    group2->setFlags(group2->flags() | Qt::ItemIsEditable);
@@ -142,11 +273,13 @@ void ConnectManagerUI::createNewServer() {
 }
 
 void ConnectManagerUI::popMenu(const QPoint &p) {
-  QTreeWidgetItem *curItem = treeView->currentItem();  //获取当前被点击的节点
-  QModelIndex modelIndex = treeView->currentIndex();
+  // 右键菜单总是作用于鼠标下的节点，而不是上一次选中的节点。
+  QTreeWidgetItem *curItem = treeView->itemAt(p);
   if (curItem == NULL) {
-    return;  //这种情况是右键的位置不在treeItem的范围内，即在空白位置右击
+    return;  // 在空白位置右击
   }
+  treeView->setCurrentItem(curItem);
+  QModelIndex modelIndex = treeView->indexAt(p);
 
   QMenu menu(treeView);
   QString wellName = curItem->text(0);
@@ -219,21 +352,46 @@ void ConnectManagerUI::popMenu(const QPoint &p) {
   if (info.id != 1) {
     deleteWell = new QAction("删除", this);  //删除
     //在界面上删除该item
-    connect(deleteWell, &QAction::triggered, this, [&]() {
+    connect(deleteWell, &QAction::triggered, this, [this, curItem, info]() {
       if (info.parentId != 0) {
-        ConnectDao::GetInstance()->deleteById(info.id);
+        QString text = tr("确定要删除资源“%1”吗？").arg(info.name);
+        if (!info.hostName.isEmpty()) {
+          QString host = info.username.isEmpty()
+                             ? info.hostName
+                             : QStringLiteral("%1@%2").arg(info.username,
+                                                           info.hostName);
+          if (info.port > 0) {
+            host += QStringLiteral(":%1").arg(info.port);
+          }
+          text += QStringLiteral("\n\n") + host;
+        }
+        text += QStringLiteral("\n\n") + tr("该操作不可恢复。");
+        if (!confirmDelete(this, tr("删除资源"), text)) {
+          return;
+        }
+        if (!ConnectDao::GetInstance()->deleteById(info.id)) {
+          QMessageBox::warning(this, tr("删除失败"),
+                               tr("无法删除资源，请稍后重试。"));
+          return;
+        }
         delete curItem;
       } else {
-        QMessageBox messageBox(QMessageBox::NoIcon, "数据删除警告",
-                               "删除该组下所有资源?",
-                               QMessageBox::Yes | QMessageBox::No, this);
-        int result = messageBox.exec();
-        if (result == QMessageBox::Yes) {
-          ConnectDao::GetInstance()->deleteById(info.id);
-          ConnectDao::GetInstance()->deleteByParentId(info.id);
-          delete curItem;
+        const QString text =
+            tr("确定要删除分组“%1”及其下的所有资源吗？\n\n"
+               "该操作不可恢复。")
+                .arg(info.name);
+        if (!confirmDelete(this, tr("删除分组"), text)) {
+          return;
         }
-        messageBox.close();
+        bool ok = ConnectDao::GetInstance()->deleteByParentId(info.id);
+        ok = ConnectDao::GetInstance()->deleteById(info.id) && ok;
+        if (!ok) {
+          QMessageBox::warning(this, tr("删除失败"),
+                               tr("无法删除分组，请稍后重试。"));
+          refreshTreeWidget();
+          return;
+        }
+        delete curItem;
       }
     });
     menu.addAction(deleteWell);
@@ -317,6 +475,7 @@ void ConnectManagerUI::addChileItem(QTreeWidgetItem *item, ConnectInfo info) {
   if (info.rdpPort > 0) {
     child->setText(7, QString::number(info.rdpPort));
   }
+  child->setToolTip(0, assetToolTip(info));
   item->addChild(child);
 }
 
@@ -328,12 +487,53 @@ void ConnectManagerUI::upadateChileItem(QTreeWidgetItem *item,
   item->setText(2, info.hostName);
   item->setText(3, QString::number(info.port));
   item->setText(4, QString::number(info.id));
+  item->setToolTip(0, assetToolTip(info));
 }
 
 ConnectInfo ConnectManagerUI::getConnectInfo(QTreeWidgetItem *item) {
   int id = item->text(4).toInt();
   ConnectInfo info = ConnectDao::GetInstance()->getConnectInfo(id);
   return info;
+}
+
+void ConnectManagerUI::refreshAssets() { refreshTreeWidget(); }
+
+void ConnectManagerUI::applyFilter(const QString &text) {
+  const QString needle = text.trimmed();
+  for (int i = 0; i < treeView->topLevelItemCount(); ++i) {
+    filterItem(treeView->topLevelItem(i), needle);
+  }
+}
+
+bool ConnectManagerUI::filterItem(QTreeWidgetItem *item,
+                                  const QString &needle) {
+  if (needle.isEmpty()) {
+    item->setHidden(false);
+    for (int i = 0; i < item->childCount(); ++i) {
+      filterItem(item->child(i), needle);
+    }
+    return true;
+  }
+
+  const bool selfMatches =
+      item->text(0).contains(needle, Qt::CaseInsensitive) ||
+      item->text(1).contains(needle, Qt::CaseInsensitive) ||
+      item->text(2).contains(needle, Qt::CaseInsensitive) ||
+      item->text(3).contains(needle, Qt::CaseInsensitive);
+
+  bool childMatches = false;
+  for (int i = 0; i < item->childCount(); ++i) {
+    if (filterItem(item->child(i), needle)) {
+      childMatches = true;
+    }
+  }
+
+  const bool visible = selfMatches || childMatches;
+  item->setHidden(!visible);
+  if (visible) {
+    item->setExpanded(true);
+  }
+  return visible;
 }
 
 void ConnectManagerUI::refreshTreeWidget() {
@@ -344,7 +544,12 @@ void ConnectManagerUI::refreshTreeWidget() {
     rootItem->setText(0, info.name);
     rootItem->setIcon(0, QIcon(":/icons/folder.png"));
     rootItem->setText(4, QString::number(info.id));
+    rootItem->setToolTip(0, info.name);
     refreshList(rootItem);
+    rootItem->setExpanded(true);
+  }
+  if (searchEdit_) {
+    applyFilter(searchEdit_->text());
   }
 }
 

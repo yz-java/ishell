@@ -24,7 +24,7 @@
      </property>
      <property name="styleSheet">
       <string notr="true">background-color: rgb(255, 255, 255);
-border-radius:15px;</string>
+border-radius:14px;</string>
      </property>
      <property name="frameShape">
       <enum>QFrame::StyledPanel</enum>
@@ -133,17 +133,17 @@ border-radius:0px;
              </property>
              <property name="styleSheet">
               <string notr="true">QPushButton{
-background-color: rgba(1, 131, 219,180);
+background-color: rgba(37, 99, 235, 220);
 color: rgb(255, 255, 255);
 border: none;
-border-radius:10px;
+border-radius:8px;
 }
 
 QPushButton:pressed{
-background-color: rgb(1, 131, 219);
+background-color: rgb(37, 99, 235);
 color: rgb(255, 255, 255);
 border: none;
-border-radius:10px;
+border-radius:8px;
 }</string>
              </property>
              <property name="text">
@@ -173,12 +173,12 @@ border-radius:10px;
              <property name="styleSheet">
               <string notr="true">QPushButton{
 border:none;
-border: 1px solid rgb(1, 131, 219);
-border-radius:10px;
+border: 1px solid rgb(37, 99, 235);
+border-radius:8px;
 }
 QPushButton::pressed{
 	color: rgb(255, 255, 255);
-	background-color: rgb(1, 131, 219);
+	background-color: rgb(37, 99, 235);
 }</string>
              </property>
              <property name="text">
@@ -207,7 +207,7 @@ QPushButton::pressed{
        </font>
       </property>
       <property name="styleSheet">
-       <string notr="true">background-color: rgb(1, 131, 219);
+       <string notr="true">background-color: rgb(37, 99, 235);
 color: rgb(255, 255, 255);
 border-radius:0px;
 border-top-left-radius:10px;

@@ -164,9 +164,10 @@ void FolderItemWidget::initUi() {
   treeView->setSelectionMode(QAbstractItemView::ExtendedSelection);
   treeView->setContextMenuPolicy(Qt::CustomContextMenu);
   treeView->installEventFilter(this);
+  treeView->setIconSize(QSize(18, 18));
 
   QFont font;
-  font.setPointSize(12);
+  font.setPointSize(10);
   treeView->setFont(font);
 
   connect(treeView, &QTreeWidget::itemDoubleClicked, this,

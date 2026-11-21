@@ -3,6 +3,7 @@
 #include <QFileDialog>
 #include <QMessageBox>
 
+#include "apptheme.h"
 #include "db/connectdao.h"
 #include "ui_connecteditui.h"
 
@@ -16,6 +17,12 @@ ConnectEditUI::ConnectEditUI(QWidget *parent, QString title)
   setFixedSize(this->width(), this->height());
   ui->save->setIcon(QIcon(":/icons/save.png"));
   ui->cancel->setIcon(QIcon(":/icons/cancel.png"));
+  ui->save->setDefault(true);
+  ui->save->setAutoDefault(true);
+  markPrimaryButton(ui->save);
+  ui->cancel->setAutoDefault(false);
+  ui->selectPrivateKeyFileButton->setAutoDefault(false);
+  ui->selectPublicKeyFileButton->setAutoDefault(false);
   ui->tabWidget->setCurrentIndex(0);
   refreshPage();
 }

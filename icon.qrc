@@ -13,6 +13,12 @@
         <file>icons/file.png</file>
         <file>icons/backup_recovery.png</file>
         <file>logo.png</file>
+        <file>theme.qss</file>
+        <file>icons/chevron-up.png</file>
+        <file>icons/chevron-down.png</file>
+        <file>icons/sidebar_hide.png</file>
+        <file>icons/sidebar_show.png</file>
+        <file>icons/settings.png</file>
         <file>icons/desktop.png</file>
     </qresource>
 </RCC>
