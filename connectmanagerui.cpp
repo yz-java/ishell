@@ -7,10 +7,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
-#include <QMessageBox>
 #include <QMovie>
-#include <QPushButton>
-#include <QStyle>
 #include <QToolButton>
 #include <QVBoxLayout>
 
@@ -18,28 +15,17 @@
 #include "db/connectdao.h"
 #include "sftpdialog.h"
 #include "ui_connectmanagerui.h"
+#include "components/messagedialog.h"
 
 namespace {
 
+// 侧边栏分组行的操作列；完整资产管理窗口不显示该列。
+const int kGroupActionColumn = 9;
+
 bool confirmDelete(QWidget *parent, const QString &title,
                    const QString &text) {
-  QMessageBox box(QMessageBox::Warning, title, text, QMessageBox::NoButton,
-                  parent);
-  box.setTextFormat(Qt::PlainText);
-
-  QPushButton *deleteButton =
-      box.addButton(QStringLiteral("删除"), QMessageBox::DestructiveRole);
-  QPushButton *cancelButton =
-      box.addButton(QStringLiteral("取消"), QMessageBox::RejectRole);
-
-  deleteButton->setProperty("danger", true);
-  deleteButton->style()->unpolish(deleteButton);
-  deleteButton->style()->polish(deleteButton);
-
-  box.setDefaultButton(cancelButton);
-  box.setEscapeButton(cancelButton);
-  box.exec();
-  return box.clickedButton() == deleteButton;
+  return MessageDialog::confirm(parent, title, text, QStringLiteral("删除"),
+                                QStringLiteral("取消"), true);
 }
 
 QToolButton *createSidebarButton(const QString &iconPath,
@@ -80,6 +66,21 @@ QIcon assetIcon(const ConnectInfo &info) {
     return QIcon(QStringLiteral(":/icons/console.png"));
   }
   return QIcon(QStringLiteral(":/icons/server.png"));
+}
+
+// 分组行右侧的小按钮：比标题栏按钮更紧凑，避免把组名挤窄。
+QToolButton *createRowActionButton(const QString &iconPath,
+                                   const QString &tooltip, QWidget *parent) {
+  QToolButton *button = new QToolButton(parent);
+  button->setObjectName(QStringLiteral("assetRowAction"));
+  button->setIcon(QIcon(iconPath));
+  button->setIconSize(QSize(16, 16));
+  button->setToolTip(tooltip);
+  button->setAccessibleName(tooltip);
+  button->setAutoRaise(true);
+  button->setCursor(Qt::PointingHandCursor);
+  button->setFixedSize(24, 24);
+  return button;
 }
 
 QToolButton *createQuickAction(const QString &text, const QString &iconPath,
@@ -233,14 +234,19 @@ ConnectManagerUI::ConnectManagerUI(QWidget *parent, Mode mode)
   connect(treeView, SIGNAL(customContextMenuRequested(const QPoint &)), this,
           SLOT(popMenu(const QPoint &)));
 
-  treeView->setColumnCount(9);  // 隐藏列仍保存 id/parent_id 等数据。
+  // 侧边栏多一列放分组行右侧的“新增连接”按钮；完整窗口仍用 9 列。
+  treeView->setColumnCount(sidebarMode ? 10 : 9);
   if (sidebarMode) {
     treeView->setHeaderHidden(true);
     treeView->setRootIsDecorated(true);
-    for (int column = 1; column < 9; ++column) {
+    for (int column = 1; column < kGroupActionColumn; ++column) {
       treeView->hideColumn(column);
     }
-    treeView->setColumnWidth(0, 200);
+    // 名称列吃掉剩余宽度，操作列固定在右侧，窗口缩放时按钮始终贴边。
+    treeView->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    treeView->header()->setSectionResizeMode(kGroupActionColumn,
+                                             QHeaderView::Fixed);
+    treeView->setColumnWidth(kGroupActionColumn, 32);
   } else {
     treeView->hideColumn(4);
     treeView->hideColumn(5);
@@ -268,6 +274,55 @@ ConnectManagerUI::ConnectManagerUI(QWidget *parent, Mode mode)
   this->refreshTreeWidget();
 }
 
+void ConnectManagerUI::addGroupAction(QTreeWidgetItem *groupItem) {
+  if (mode_ != Mode::Sidebar || !groupItem) {
+    return;
+  }
+
+  QWidget *host = new QWidget(treeView);
+  host->setObjectName(QStringLiteral("assetGroupActionHost"));
+  QHBoxLayout *layout = new QHBoxLayout(host);
+  layout->setContentsMargins(0, 0, 4, 0);
+  layout->setSpacing(0);
+  layout->addStretch(1);
+
+  QToolButton *button = createRowActionButton(
+      QStringLiteral(":/icons/add.png"), tr("新增连接"), host);
+  connect(button, &QToolButton::clicked, this,
+          [this, groupItem]() { addConnectionToGroup(groupItem); });
+  layout->addWidget(button);
+
+  treeView->setItemWidget(groupItem, kGroupActionColumn, host);
+}
+
+void ConnectManagerUI::addConnectionToGroup(QTreeWidgetItem *groupItem) {
+  if (!groupItem) {
+    return;
+  }
+  // 新增连接沿用它所属分组的 id 作为 parentId，保存时由 ConnectEditUI
+  // 走“追加子项”的分支。
+  const ConnectInfo groupInfo = getConnectInfo(groupItem);
+  const int groupId = groupInfo.id;
+  ConnectEditUI *editor = new ConnectEditUI(this, tr("新增连接"));
+  editor->setConnectInfo(groupInfo);
+  editor->show();
+  // 对话框是非模态的，期间树可能被刷新（分组节点会重建）。这里按分组 id
+  // 找回当前节点，避免持有已经 delete 的 QTreeWidgetItem 指针。
+  connect(editor, &ConnectEditUI::addSuccess, this,
+          [this, groupId](ConnectInfo info) {
+            for (int i = 0; i < treeView->topLevelItemCount(); ++i) {
+              QTreeWidgetItem *group = treeView->topLevelItem(i);
+              if (group->text(4).toInt() != groupId) {
+                continue;
+              }
+              addChileItem(group, info);
+              treeView->expandItem(group);
+              return;
+            }
+            refreshTreeWidget();
+          });
+}
+
 void ConnectManagerUI::createNewGroup() {
   int id = ConnectDao::GetInstance()->addConnectInfo("新建文件夹");
   if (id > 1) {
@@ -276,15 +331,14 @@ void ConnectManagerUI::createNewGroup() {
     group2->setIcon(0, QIcon(":/icons/folder.png"));
     group2->setText(4, QString::number(id));
     group2->setToolTip(0, QStringLiteral("新建文件夹"));
+    addGroupAction(group2);
   }
 
   //    group2->setFlags(group2->flags() | Qt::ItemIsEditable);
 }
 
 void ConnectManagerUI::createNewServer() {
-  QMessageBox::information(NULL, "单击", "创建服务器",
-                           QMessageBox::Yes | QMessageBox::No,
-                           QMessageBox::Yes);
+  MessageDialog::information(nullptr, tr("单击"), tr("创建服务器"));
 }
 
 void ConnectManagerUI::popMenu(const QPoint &p) {
@@ -307,14 +361,8 @@ void ConnectManagerUI::popMenu(const QPoint &p) {
             [&]() { treeView->expand(modelIndex); });
     menu.addAction(refreshAction);
     QAction *addconnect = new QAction("新增连接", this);  //新增连接
-    connect(addconnect, &QAction::triggered, [&]() {
-      QString title = "新增连接";
-      ConnectEditUI *connectEditUI = new ConnectEditUI(this, title);
-      connectEditUI->setConnectInfo(info);
-      connectEditUI->show();
-      connect(connectEditUI, &ConnectEditUI::addSuccess,
-              [=](ConnectInfo info) { this->addChileItem(curItem, info); });
-    });
+    connect(addconnect, &QAction::triggered, this,
+            [this, curItem]() { addConnectionToGroup(curItem); });
     menu.addAction(addconnect);
   }
   QAction *connectWell;
@@ -392,7 +440,7 @@ void ConnectManagerUI::popMenu(const QPoint &p) {
           return;
         }
         if (!ConnectDao::GetInstance()->deleteById(info.id)) {
-          QMessageBox::warning(this, tr("删除失败"),
+          MessageDialog::warning(this, tr("删除失败"),
                                tr("无法删除资源，请稍后重试。"));
           return;
         }
@@ -408,7 +456,7 @@ void ConnectManagerUI::popMenu(const QPoint &p) {
         bool ok = ConnectDao::GetInstance()->deleteByParentId(info.id);
         ok = ConnectDao::GetInstance()->deleteById(info.id) && ok;
         if (!ok) {
-          QMessageBox::warning(this, tr("删除失败"),
+          MessageDialog::warning(this, tr("删除失败"),
                                tr("无法删除分组，请稍后重试。"));
           refreshTreeWidget();
           return;
@@ -448,8 +496,7 @@ void ConnectManagerUI::updateConnectName(QTreeWidgetItem *item, int id,
                                          QString name) {
   bool result = ConnectDao::GetInstance()->updateConnectName(id, name);
   if (!result) {
-    QMessageBox::warning(this, "提示", "名称修改失败",
-                         QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
+    MessageDialog::warning(this, tr("提示"), tr("名称修改失败"));
     return;
   }
   item->setText(0, name);
@@ -535,6 +582,11 @@ bool ConnectManagerUI::filterItem(QTreeWidgetItem *item,
                                   const QString &needle) {
   if (needle.isEmpty()) {
     item->setHidden(false);
+    if (treeView->columnCount() > kGroupActionColumn) {
+      if (QWidget *action = treeView->itemWidget(item, kGroupActionColumn)) {
+        action->setVisible(true);
+      }
+    }
     for (int i = 0; i < item->childCount(); ++i) {
       filterItem(item->child(i), needle);
     }
@@ -557,6 +609,12 @@ bool ConnectManagerUI::filterItem(QTreeWidgetItem *item,
 
   const bool visible = selfMatches || childMatches;
   item->setHidden(!visible);
+  // 行被过滤掉时，行内嵌的按钮不会自动跟着隐藏，这里手动同步。
+  if (treeView->columnCount() > kGroupActionColumn) {
+    if (QWidget *action = treeView->itemWidget(item, kGroupActionColumn)) {
+      action->setVisible(visible);
+    }
+  }
   if (visible) {
     item->setExpanded(true);
   }
@@ -573,6 +631,7 @@ void ConnectManagerUI::refreshTreeWidget() {
     rootItem->setText(4, QString::number(info.id));
     rootItem->setToolTip(0, info.name);
     refreshList(rootItem);
+    addGroupAction(rootItem);
     // 侧边栏默认收起分组，避免资产多时占满侧栏；完整资产管理窗口仍默认展开。
     rootItem->setExpanded(mode_ == Mode::Full);
   }

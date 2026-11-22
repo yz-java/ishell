@@ -7,17 +7,18 @@
 #include <QWidget>
 
 #include "fileinfo.h"
-#include "transferdialog.h"
+#include "transferpanel.h"
 
 class QComboBox;
+class QLabel;
 class QLineEdit;
 class QPushButton;
+class QResizeEvent;
 class QTimer;
 class QTreeWidget;
 class QTreeWidgetItem;
 class ConfirmDialog;
 class SFTPClient;
-class TransferDialog;
 
 class FolderItemWidget : public QWidget {
   Q_OBJECT
@@ -100,10 +101,14 @@ class FolderItemWidget : public QWidget {
   void appendTask(const TransferTask &task);
   void updateTaskRow(int index);
   void updateOverallProgress();
-  // 任务状态 -> 展示数据（TransferDialog 只认这个结构）。
+  // 任务状态 -> 展示数据（TransferPanel 只认这个结构）。
   TransferItem toTransferItem(const TransferTask &task) const;
-  // 传输窗口随用随建：第一次有任务时创建并显示。
-  TransferDialog *ensureTransferDialog();
+  // 底部传输面板的展开/收起，并同步工具栏开关。
+  void setTransferPanelVisible(bool visible);
+  // 窄面板下把工具栏按钮收成图标，避免挤出可视区域。
+  void updateToolbarForWidth();
+  // 清掉任务和面板内容，但不改变展开状态（重新入队时避免闪一下）。
+  void resetTransferState();
   void cancelActiveTransfer();
   // 队列里是否有等待中的任务（决定“开始上传”是否可点）。
   bool hasPendingTask() const;
@@ -130,10 +135,13 @@ class FolderItemWidget : public QWidget {
   void deleteSelected();
   void deleteItems(const QList<QTreeWidgetItem *> &items);
 
-  // 独立的传输窗口：进度、速率、任务列表都在里面。
-  TransferDialog *transferDialog = nullptr;
+  // 嵌入底部的传输面板：进度、速率、任务列表都在里面。
+  TransferPanel *transferPanel = nullptr;
+  // 工具栏上的“传输队列”开关，和面板展开状态保持同步。
+  QPushButton *transferToggleButton = nullptr;
   // 传输中若长时间没有新样本来，说明卡住了，用它把速率刷成 0。
   QTimer *speedWatchdog = nullptr;
+  QLabel *protocolLabel_ = nullptr;
   QComboBox *protocolCombo_ = nullptr;
   QTreeWidget *treeView = nullptr;
   QLineEdit *currentDirEdit = nullptr;
@@ -160,6 +168,7 @@ class FolderItemWidget : public QWidget {
 
  protected:
   bool eventFilter(QObject *watched, QEvent *event) override;
+  void resizeEvent(QResizeEvent *event) override;
   void dragEnterEvent(QDragEnterEvent *event) override;
   void dragMoveEvent(QDragMoveEvent *event) override;
   void dropEvent(QDropEvent *event) override;

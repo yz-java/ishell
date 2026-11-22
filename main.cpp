@@ -7,11 +7,11 @@
 #endif
 
 #include <QApplication>
-#include <QMessageBox>
 
 #include "apptheme.h"
 #include "appversion.h"
 #include "mainwindow.h"
+#include "components/messagedialog.h"
 
 int main(int argc, char *argv[]) {
   // 高 DPI 缩放必须在 QApplication 构造之前设置，构造之后再设不生效。
@@ -22,6 +22,8 @@ int main(int argc, char *argv[]) {
 
   //  qputenv("QT_IM_MODULE", QByteArray("qtvirtualkeyboard"));
   QApplication a(argc, argv);
+  // 主题要在最早的错误提示之前应用，启动失败时弹窗也能使用统一风格。
+  applyAppTheme(a);
 
 #ifdef _WIN32
   // SSH/SFTP 走的是裸 socket()，不经过 Qt 的 socket 封装，因此进程必须自己
@@ -30,7 +32,7 @@ int main(int argc, char *argv[]) {
   WSADATA wsaData;
   const int wsaResult = WSAStartup(MAKEWORD(2, 2), &wsaData);
   if (wsaResult != 0) {
-    QMessageBox::critical(
+    MessageDialog::critical(
         nullptr, QStringLiteral("ishell 启动失败"),
         QStringLiteral("无法初始化网络子系统（Winsock 错误 %1），"
                        "SSH/SFTP 连接将不可用。")
@@ -39,7 +41,6 @@ int main(int argc, char *argv[]) {
   }
 #endif
 
-  applyAppTheme(a);
   // 统一 QSettings 的存储位置（终端设置、文件管理传输方式等）。
   QCoreApplication::setOrganizationName(QStringLiteral("ishell"));
   QCoreApplication::setApplicationName(QStringLiteral("ishell"));

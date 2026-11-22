@@ -53,6 +53,11 @@ class ConnectManagerUI : public QWidget {
 
   void refreshList(QTreeWidgetItem* item);
 
+  // 在分组行右侧挂一个“新增连接”按钮（仅侧边栏模式）。
+  void addGroupAction(QTreeWidgetItem* groupItem);
+  // 打开新增连接对话框，保存成功后把连接挂到该分组下。
+  void addConnectionToGroup(QTreeWidgetItem* groupItem);
+
   void addChileItem(QTreeWidgetItem* item, ConnectInfo info);
 
   void upadateChileItem(QTreeWidgetItem* item, ConnectInfo info);

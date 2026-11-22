@@ -105,7 +105,7 @@ void showAboutDialog(QWidget *parent) {
       "断线原因以中文状态卡片呈现。</li>"
       "<li style=\"margin-bottom:4px;line-height:145%;\">"
       "<b>文件管理</b>：SFTP / SCP 双传输，既可作为独立页签，"
-      "也可内嵌在 SSH 会话中。</li>"
+      "也可内嵌在 SSH 会话中，传输队列从底部滑出。</li>"
       "<li style=\"margin-bottom:4px;line-height:145%;\">"
       "<b>VNC 远控</b>：原生 RFB + OpenGL 渲染，支持页签、"
       "独立窗口与全屏切换。</li>"

@@ -18,19 +18,21 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
-#include <QMessageBox>
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QPushButton>
+#include <QResizeEvent>
 #include <QSettings>
+#include <QSignalBlocker>
 #include <QTimer>
 #include <QTreeWidget>
 #include <QUrl>
 #include <QVBoxLayout>
 
 #include "components/confirmdialog.h"
-#include "components/transferdialog.h"
+#include "components/transferpanel.h"
 #include "sftpclient.h"
+#include "components/messagedialog.h"
 
 namespace {
 
@@ -111,7 +113,8 @@ void FolderItemWidget::initUi() {
   connect(gotoButton, &QPushButton::clicked, this, &FolderItemWidget::jumpDir);
   titleLayout->addWidget(gotoButton);
 
-  titleLayout->addWidget(new QLabel(tr("传输方式"), this));
+  protocolLabel_ = new QLabel(tr("传输方式"), this);
+  titleLayout->addWidget(protocolLabel_);
   protocolCombo_ = new QComboBox(this);
   protocolCombo_->setObjectName(QStringLiteral("transferProtocolCombo"));
   protocolCombo_->setFixedHeight(30);
@@ -141,6 +144,18 @@ void FolderItemWidget::initUi() {
                     : QStringLiteral("sftp"));
           });
   titleLayout->addWidget(protocolCombo_);
+
+  transferToggleButton = new QPushButton(tr("传输队列"), this);
+  transferToggleButton->setObjectName(QStringLiteral("transferToggleButton"));
+  transferToggleButton->setCheckable(true);
+  transferToggleButton->setFixedHeight(30);
+  transferToggleButton->setIcon(
+      QIcon(QStringLiteral(":/icons/chevron-up.png")));
+  transferToggleButton->setIconSize(QSize(14, 14));
+  transferToggleButton->setToolTip(tr("显示底部的传输队列"));
+  connect(transferToggleButton, &QPushButton::toggled, this,
+          &FolderItemWidget::setTransferPanelVisible);
+  titleLayout->addWidget(transferToggleButton);
 
   layout->addLayout(titleLayout);
 
@@ -184,7 +199,22 @@ void FolderItemWidget::initUi() {
   connect(treeView, &QTreeWidget::customContextMenuRequested, this,
           &FolderItemWidget::popMenu);
 
-  layout->addWidget(treeView);
+  layout->addWidget(treeView, 1);
+
+  // 传输面板嵌在文件列表下方：默认收起，有任务时从底部滑出。
+  transferPanel = new TransferPanel(this);
+  transferPanel->setExpanded(false, false);
+  layout->addWidget(transferPanel);
+  connect(transferPanel, &TransferPanel::addFilesRequested, this,
+          &FolderItemWidget::chooseFilesAndUpload);
+  connect(transferPanel, &TransferPanel::startRequested, this,
+          &FolderItemWidget::startPendingUploads);
+  connect(transferPanel, &TransferPanel::cancelRequested, this,
+          &FolderItemWidget::cancelActiveTransfer);
+  connect(transferPanel, &TransferPanel::clearRequested, this,
+          &FolderItemWidget::clearTasks);
+  connect(transferPanel, &TransferPanel::collapseRequested, this,
+          [this]() { setTransferPanelVisible(false); });
 
   speedWatchdog = new QTimer(this);
   speedWatchdog->setInterval(kSpeedRefreshMs);
@@ -201,6 +231,8 @@ void FolderItemWidget::initUi() {
 
   setLayout(layout);
 
+  updateToolbarForWidth();
+
   confirmDialog = new ConfirmDialog(this);
   connect(confirmDialog, &ConfirmDialog::confirmEditEvent, this,
           [this](QString input) {
@@ -211,8 +243,8 @@ void FolderItemWidget::initUi() {
             if (newName.isEmpty() || newName.contains(QLatin1Char('/')) ||
                 newName == QLatin1String(".") ||
                 newName == QLatin1String("..")) {
-              QMessageBox::warning(this, tr("提示"),
-                                   tr("文件名不能为空，且不能包含 /"));
+              MessageDialog::warning(
+                  this, tr("提示"), tr("文件名不能为空，且不能包含 /"));
               return;
             }
 
@@ -259,7 +291,7 @@ void FolderItemWidget::connectClient() {
             if (normalizeRemotePath(dirPath) != currentDirPath) {
               return;
             }
-            QMessageBox::warning(this, tr("错误"), message);
+            MessageDialog::warning(this, tr("错误"), message);
           });
 
   connect(sftpClient, &SFTPClient::fileUploadProgress, this,
@@ -345,19 +377,56 @@ void FolderItemWidget::jumpDir() {
   navigateTo(currentDirEdit->text());
 }
 
-TransferDialog *FolderItemWidget::ensureTransferDialog() {
-  if (!transferDialog) {
-    transferDialog = new TransferDialog(this);
-    connect(transferDialog, &TransferDialog::addFilesRequested, this,
-            &FolderItemWidget::chooseFilesAndUpload);
-    connect(transferDialog, &TransferDialog::startRequested, this,
-            &FolderItemWidget::startPendingUploads);
-    connect(transferDialog, &TransferDialog::cancelRequested, this,
-            &FolderItemWidget::cancelActiveTransfer);
-    connect(transferDialog, &TransferDialog::clearRequested, this,
-            &FolderItemWidget::clearTasks);
+void FolderItemWidget::setTransferPanelVisible(bool visible) {
+  if (!transferPanel) {
+    return;
   }
-  return transferDialog;
+  transferPanel->setExpanded(visible);
+  // 面板也可能由任务入队、清空等操作自动展开/收起，这里同步工具栏开关。
+  if (transferToggleButton) {
+    transferToggleButton->setIcon(QIcon(
+        visible ? QStringLiteral(":/icons/chevron-down.png")
+                : QStringLiteral(":/icons/chevron-up.png")));
+    transferToggleButton->setToolTip(
+        visible ? tr("隐藏底部的传输队列") : tr("显示底部的传输队列"));
+    if (transferToggleButton->isChecked() != visible) {
+      const QSignalBlocker blocker(transferToggleButton);
+      transferToggleButton->setChecked(visible);
+    }
+  }
+}
+
+void FolderItemWidget::updateToolbarForWidth() {
+  if (!transferToggleButton) {
+    return;
+  }
+  // SSH 会话里的文件面板允许拖到 400px 宽：放不下完整按钮时只留图标，
+  // 并隐藏“传输方式”文字标签，给路径输入框腾出空间。
+  const bool compact = width() < 560;
+  transferToggleButton->setText(compact ? QString() : tr("传输队列"));
+  if (compact) {
+    transferToggleButton->setFixedWidth(36);
+  } else {
+    transferToggleButton->setMinimumWidth(0);
+    transferToggleButton->setMaximumWidth(QWIDGETSIZE_MAX);
+  }
+  if (protocolLabel_) {
+    // 阈值要略高于隐藏标签后的最小宽度，否则窗口收缩不到阈值以下。
+    protocolLabel_->setVisible(width() >= 520);
+  }
+}
+
+void FolderItemWidget::resetTransferState() {
+  transferTasks.clear();
+  activeTask = -1;
+  batchArmed = false;
+  lastRate = -1;
+  if (transferPanel) {
+    transferPanel->clearRows();
+    transferPanel->setOverallProgress(0, 0);
+    transferPanel->clearSpeed();
+  }
+  updateStartButton();
 }
 
 void FolderItemWidget::cancelActiveTransfer() {
@@ -365,8 +434,8 @@ void FolderItemWidget::cancelActiveTransfer() {
     return;
   }
   cancelRequested = true;
-  if (transferDialog) {
-    transferDialog->setCancelPending(true);
+  if (transferPanel) {
+    transferPanel->setCancelPending(true);
   }
   sftpClient->cancelTransfer();
 }
@@ -392,14 +461,14 @@ bool FolderItemWidget::hasPendingTask() const {
 }
 
 void FolderItemWidget::updateStartButton() {
-  if (transferDialog) {
-    transferDialog->setStartEnabled(!transferInProgress && hasPendingTask());
+  if (transferPanel) {
+    transferPanel->setStartEnabled(!transferInProgress && hasPendingTask());
   }
 }
 
 void FolderItemWidget::setTransferBusy(bool busy) {
   // 传输期间禁用目录树等操作：删除/新建走的是阻塞式调用，会和正在传输的
-  // 工作线程抢同一个 libssh2 会话。传输窗口里的“添加文件”仍然可用。
+  // 工作线程抢同一个 libssh2 会话。传输面板里的“添加文件”仍然可用。
   treeView->setEnabled(!busy);
   returnButton->setEnabled(!busy);
   gotoButton->setEnabled(!busy);
@@ -408,8 +477,8 @@ void FolderItemWidget::setTransferBusy(bool busy) {
   if (!busy) {
     endTransfer();
   }
-  if (transferDialog) {
-    transferDialog->setTransferring(busy);
+  if (transferPanel) {
+    transferPanel->setTransferring(busy);
   }
 }
 
@@ -418,8 +487,8 @@ void FolderItemWidget::beginTransfer(bool upload) {
   cancelRequested = false;
   lastRate = -1;
   lastSampleClock.invalidate();
-  if (transferDialog) {
-    transferDialog->setCancelPending(false);
+  if (transferPanel) {
+    transferPanel->setCancelPending(false);
   }
   updateSpeedLabel();
   speedWatchdog->start();
@@ -430,20 +499,20 @@ void FolderItemWidget::endTransfer() {
   cancelRequested = false;
   lastRate = -1;
   lastSampleClock.invalidate();
-  if (transferDialog) {
-    transferDialog->clearSpeed();
+  if (transferPanel) {
+    transferPanel->clearSpeed();
   }
 }
 
 void FolderItemWidget::updateSpeedLabel() {
-  if (!transferDialog) {
+  if (!transferPanel) {
     return;
   }
   if (!transferInProgress) {
-    transferDialog->clearSpeed();
+    transferPanel->clearSpeed();
     return;
   }
-  transferDialog->setSpeed(lastRate, lastRate >= 0, progressIsUpload);
+  transferPanel->setSpeed(lastRate, lastRate >= 0, progressIsUpload);
 }
 
 TransferItem FolderItemWidget::toTransferItem(const TransferTask &task) const {
@@ -476,19 +545,17 @@ TransferItem FolderItemWidget::toTransferItem(const TransferTask &task) const {
 
 void FolderItemWidget::appendTask(const TransferTask &task) {
   transferTasks.append(task);
-  TransferDialog *dialog = ensureTransferDialog();
-  dialog->appendRow(toTransferItem(transferTasks.last()));
+  transferPanel->appendRow(toTransferItem(transferTasks.last()));
   updateStartButton();
-  dialog->show();
-  dialog->raise();
-  dialog->activateWindow();
+  // 有新任务时自动从底部滑出，用户手动收起后下次入队仍会再显示。
+  setTransferPanelVisible(true);
 }
 
 void FolderItemWidget::updateTaskRow(int index) {
-  if (!transferDialog || index < 0 || index >= transferTasks.size()) {
+  if (!transferPanel || index < 0 || index >= transferTasks.size()) {
     return;
   }
-  transferDialog->updateRow(index, toTransferItem(transferTasks.at(index)));
+  transferPanel->updateRow(index, toTransferItem(transferTasks.at(index)));
 }
 
 void FolderItemWidget::updateOverallProgress() {
@@ -503,8 +570,8 @@ void FolderItemWidget::updateOverallProgress() {
     total += task.totalSize;
     done += (task.state == TransferDone) ? task.totalSize : task.doneSize;
   }
-  if (transferDialog) {
-    transferDialog->setOverallProgress(done, total);
+  if (transferPanel) {
+    transferPanel->setOverallProgress(done, total);
   }
 }
 
@@ -628,14 +695,15 @@ void FolderItemWidget::finishBatch() {
     return;
   }
   if (failed > 0) {
-    QMessageBox::warning(this, tr("传输完成，但部分文件失败"),
-                         tr("成功 %1 个，失败 %2 个:\n%3")
-                             .arg(done)
-                             .arg(failed)
-                             .arg(failedNames.join(QLatin1Char('\n'))));
+    MessageDialog::warning(
+        this, tr("传输完成，但部分文件失败"),
+        tr("成功 %1 个，失败 %2 个:\n%3")
+            .arg(done)
+            .arg(failed)
+            .arg(failedNames.join(QLatin1Char('\n'))));
   } else if (done > 0) {
-    QMessageBox::information(this, tr("提示"),
-                             tr("传输完成（%1 个文件）").arg(done));
+    MessageDialog::success(this, tr("提示"),
+                           tr("传输完成（%1 个文件）").arg(done));
   }
 }
 
@@ -653,16 +721,9 @@ void FolderItemWidget::clearTasks() {
   if (transferInProgress) {
     return;  // 传输中不清，避免任务和列表行的下标错位
   }
-  transferTasks.clear();
-  activeTask = -1;
-  batchArmed = false;
-  lastRate = -1;
-  if (transferDialog) {
-    transferDialog->clearRows();
-    transferDialog->setOverallProgress(0, 0);
-    transferDialog->hide();  // 没有记录了，窗口收起来
-  }
-  updateStartButton();
+  resetTransferState();
+  // 用户点“清空”时连面板一起收回到文件列表下方。
+  setTransferPanelVisible(false);
 }
 
 void FolderItemWidget::updateProgress(qint64 totalSize, qint64 currentSize,
@@ -836,10 +897,8 @@ void FolderItemWidget::deleteItems(
   if (hasDirectory) {
     message += tr("\n\n文件夹中的内容将被递归删除。");
   }
-  const int result = QMessageBox::warning(
-      this, tr("删除确认"), message, QMessageBox::Yes | QMessageBox::No,
-      QMessageBox::No);
-  if (result != QMessageBox::Yes) {
+  if (!MessageDialog::confirm(this, tr("删除确认"), message, tr("删除"),
+                              tr("取消"), true)) {
     return;
   }
 
@@ -866,12 +925,12 @@ void FolderItemWidget::deleteItems(
   }
 
   if (!failedNames.isEmpty()) {
-    QMessageBox::warning(
+    MessageDialog::warning(
         this, tr("删除失败"),
         tr("以下项目删除失败:\n%1").arg(failedNames.join(QLatin1Char('\n'))));
   } else if (deletedCount > 1) {
-    QMessageBox::information(this, tr("提示"),
-                             tr("已删除 %1 项").arg(deletedCount));
+    MessageDialog::success(this, tr("提示"),
+                           tr("已删除 %1 项").arg(deletedCount));
   }
   refresh();
 }
@@ -904,14 +963,15 @@ void FolderItemWidget::enqueueUploads(const QStringList &localPaths) {
   // 空闲且队列里没有待传文件时才算“新一批”：清掉上一批记录。
   // 已有排队文件时继续追加，不能把用户还没开始传的文件清掉。
   if (!accepted.isEmpty() && !transferInProgress && !hasPendingTask()) {
-    clearTasks();
+    // 新一批任务覆盖旧记录；走 reset 而不是 clearTasks，避免面板先收起再弹出。
+    resetTransferState();
   }
   for (const TransferTask &task : accepted) {
     appendTask(task);
   }
 
   if (!skipped.isEmpty()) {
-    QMessageBox::warning(
+    MessageDialog::warning(
         this, tr("提示"),
         tr("只支持上传文件，以下项目已跳过:\n%1")
             .arg(skipped.join(QLatin1Char('\n'))));
@@ -923,11 +983,11 @@ void FolderItemWidget::enqueueUploads(const QStringList &localPaths) {
 
 void FolderItemWidget::fileDownload(const QString &remotePath) {
   if (transferInProgress) {
-    QMessageBox::information(this, tr("提示"), tr("正在传输文件，请稍候"));
+    MessageDialog::information(this, tr("提示"), tr("正在传输文件，请稍候"));
     return;
   }
   if (!sftpClient->isReady()) {
-    QMessageBox::warning(this, tr("下载失败"), tr("SFTP 会话未就绪"));
+    MessageDialog::warning(this, tr("下载失败"), tr("SFTP 会话未就绪"));
     return;
   }
 
@@ -945,10 +1005,9 @@ void FolderItemWidget::fileDownload(const QString &remotePath) {
   const QString localPath =
       QDir(selected.first()).filePath(QFileInfo(remotePath).fileName());
   if (QFileInfo::exists(localPath)) {
-    const int result = QMessageBox::warning(
-        this, tr("警告"), tr("是否覆盖本地文件:\n%1").arg(localPath),
-        QMessageBox::No | QMessageBox::Yes, QMessageBox::No);
-    if (result != QMessageBox::Yes) {
+    if (!MessageDialog::confirm(
+            this, tr("警告"), tr("是否覆盖本地文件:\n%1").arg(localPath),
+            tr("覆盖"), tr("取消"), true)) {
       return;
     }
   }
@@ -959,7 +1018,7 @@ void FolderItemWidget::fileDownload(const QString &remotePath) {
 void FolderItemWidget::startDownload(const QString &remotePath,
                                      const QString &localPath) {
   if (!transferInProgress && !hasPendingTask()) {
-    clearTasks();  // 新批次：清掉上一批记录
+    resetTransferState();  // 新批次：清掉上一批记录，但不收起面板
   }
   TransferTask task;
   task.upload = false;
@@ -973,6 +1032,11 @@ void FolderItemWidget::startDownload(const QString &remotePath,
     startTask(transferTasks.size() - 1);
   }
   updateStartButton();
+}
+
+void FolderItemWidget::resizeEvent(QResizeEvent *event) {
+  QWidget::resizeEvent(event);
+  updateToolbarForWidth();
 }
 
 bool FolderItemWidget::eventFilter(QObject *watched, QEvent *event) {

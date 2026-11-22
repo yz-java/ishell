@@ -1,12 +1,12 @@
 #include "sshfilepanel.h"
 
 #include <QGridLayout>
-#include <QMessageBox>
 #include <QPointer>
 
 #include "components/connectionstatusoverlay.h"
 #include "components/folderitemwidget.h"
 #include "sftpclient.h"
+#include "components/messagedialog.h"
 
 SshFilePanel::SshFilePanel(const ConnectInfo &info, QWidget *parent)
     : QWidget(parent), info_(info) {
@@ -88,14 +88,14 @@ void SshFilePanel::createClient() {
             if (!guard || client_ != guard.data()) {
               return;
             }
-            QMessageBox::warning(this, tr("文件管理"), message);
+            MessageDialog::warning(this, tr("文件管理"), message);
           });
   connect(client_, &SFTPClient::successMsg, this,
           [this, guard](const QString &message) {
             if (!guard || client_ != guard.data()) {
               return;
             }
-            QMessageBox::information(this, tr("文件管理"), message);
+            MessageDialog::success(this, tr("文件管理"), message);
           });
 
   overlay_->raise();

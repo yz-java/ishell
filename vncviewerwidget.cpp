@@ -5,7 +5,6 @@
 #include <QDebug>
 #include <QGuiApplication>
 #include <QKeyEvent>
-#include <QMessageBox>
 #include <QMouseEvent>
 #include <QOpenGLContext>
 #include <QWheelEvent>
@@ -16,6 +15,7 @@
 #include <cstring>
 
 #include "vncclient.h"
+#include "components/messagedialog.h"
 
 namespace {
 
@@ -280,7 +280,7 @@ void VncViewerWidget::onFrameRegion(const QRect &region) {
 
 void VncViewerWidget::onConnectionFailed(const QString &message) {
   errorText_ = message;
-  QMessageBox::warning(this, tr("VNC 连接失败"), message);
+  MessageDialog::warning(this, tr("VNC 连接失败"), message);
 }
 
 QPoint VncViewerWidget::mapToRemote(const QPoint &pos) const {

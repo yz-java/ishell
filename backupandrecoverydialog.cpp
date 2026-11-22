@@ -16,10 +16,10 @@
 #include <QJsonValue>
 #include <QList>
 #include <QMap>
-#include <QMessageBox>
 #include <QSaveFile>
 #include <QStringList>
 #include <QUuid>
+#include "components/messagedialog.h"
 
 namespace {
 
@@ -468,7 +468,7 @@ void BackupAndRecoveryDialog::on_pushButton_2_clicked() {
 void BackupAndRecoveryDialog::on_backupButton_clicked() {
   const QString backupDirectory = ui->backupPath->text().trimmed();
   if (backupDirectory.isEmpty()) {
-    QMessageBox::warning(this, "提示", "请选择备份目录");
+    MessageDialog::warning(this, "提示", "请选择备份目录");
     return;
   }
   QStringList included;
@@ -482,14 +482,14 @@ void BackupAndRecoveryDialog::on_backupButton_clicked() {
     included << QStringLiteral("密钥文件内容");
   }
   if (!included.isEmpty()) {
-    QMessageBox::warning(
+    MessageDialog::warning(
         this, "安全提示",
         QStringLiteral("备份文件将包含：%1。\n"
                        "VNC / RDP 密码始终包含在备份中。\n"
                        "请使用强密码，并妥善保管备份文件。")
             .arg(included.join(QStringLiteral("、"))));
   } else {
-    QMessageBox::information(
+    MessageDialog::information(
         this, "提示",
         "本次备份不包含 SSH 密码、私钥口令或密钥文件内容；\n"
         "VNC / RDP 密码仍会包含在备份中。");
@@ -504,7 +504,7 @@ void BackupAndRecoveryDialog::on_backupButton_clicked() {
 void BackupAndRecoveryDialog::on_recoveryButton_clicked() {
   QString recoveryPath = ui->recoveryFilePath->text();
   if (recoveryPath.isEmpty()) {
-    QMessageBox::warning(this, "提示", "请选择恢复文件");
+    MessageDialog::warning(this, "提示", "请选择恢复文件");
     return;
   }
   ConfirmDialog *confirmDialog = new ConfirmDialog(this, "请输入密码", "确定");
@@ -517,7 +517,7 @@ void BackupAndRecoveryDialog::on_recoveryButton_clicked() {
 void BackupAndRecoveryDialog::on_appendRecoveryButton_clicked() {
   QString recoveryPath = ui->recoveryFilePath->text();
   if (recoveryPath.isEmpty()) {
-    QMessageBox::warning(this, "提示", "请选择恢复文件");
+    MessageDialog::warning(this, "提示", "请选择恢复文件");
     return;
   }
   ConfirmDialog *confirmDialog = new ConfirmDialog(this, "请输入密码", "确定");
@@ -542,17 +542,17 @@ bool BackupAndRecoveryDialog::backupFile(QString password) {
   QByteArray encrypted;
   QString error;
   if (!AES::encrypt(data, password, &encrypted, &error)) {
-    QMessageBox::warning(this, "备份失败", error);
+    MessageDialog::warning(this, "备份失败", error);
     return false;
   }
 
   const QString backupDirectory = ui->backupPath->text().trimmed();
   if (backupDirectory.isEmpty()) {
-    QMessageBox::warning(this, "备份失败", "请选择备份目录。");
+    MessageDialog::warning(this, "备份失败", "请选择备份目录。");
     return false;
   }
   if (!QFileInfo(backupDirectory).isDir()) {
-    QMessageBox::warning(
+    MessageDialog::warning(
         this, "备份失败",
         QStringLiteral("备份目录不存在或不可用：\n%1").arg(backupDirectory));
     return false;
@@ -564,7 +564,7 @@ bool BackupAndRecoveryDialog::backupFile(QString password) {
   // 先写临时文件再原子替换，避免写失败时丢掉已有的备份。
   QSaveFile file(backupPath);
   if (!file.open(QIODevice::WriteOnly)) {
-    QMessageBox::warning(
+    MessageDialog::warning(
         this, "备份失败",
         QStringLiteral("无法写入备份文件：\n%1").arg(backupPath));
     return false;
@@ -572,16 +572,16 @@ bool BackupAndRecoveryDialog::backupFile(QString password) {
 
   const qint64 written = file.write(encrypted);
   if (written != static_cast<qint64>(encrypted.size()) || !file.commit()) {
-    QMessageBox::warning(
+    MessageDialog::warning(
         this, "备份失败",
         QStringLiteral("写入备份文件失败：\n%1").arg(backupPath));
     return false;
   }
 
-  QMessageBox::information(
+  MessageDialog::success(
       this, "提示", QStringLiteral("备份完成：\n%1").arg(backupPath));
   if (!keyWarnings.isEmpty()) {
-    QMessageBox::warning(
+    MessageDialog::warning(
         this, "部分密钥文件未备份",
         QStringLiteral("以下密钥文件无法读取，未包含在备份中：\n\n%1")
             .arg(keyWarnings.join(QLatin1Char('\n'))));
@@ -595,14 +595,14 @@ bool BackupAndRecoveryDialog::recovery(QString password) {
   QJsonDocument document;
   QString error;
   if (!loadBackupDocument(recoveryFilePath, password, &document, &error)) {
-    QMessageBox::warning(this, "恢复失败", error);
+    MessageDialog::warning(this, "恢复失败", error);
     return false;
   }
 
   if (document.isObject()) {
     BackupEntry entry = entryFromJson(document.object());
     if (!importSingleEntry(entry, true, &error)) {
-      QMessageBox::warning(this, "恢复失败", error);
+      MessageDialog::warning(this, "恢复失败", error);
       return false;
     }
   } else if (document.isArray()) {
@@ -614,17 +614,17 @@ bool BackupAndRecoveryDialog::recovery(QString password) {
       }
     }
     if (entries.size() != array.size() || entries.isEmpty()) {
-      QMessageBox::warning(this, "恢复失败",
+      MessageDialog::warning(this, "恢复失败",
                            "备份内容无效或没有可恢复的资产。");
       return false;
     }
     if (!importEntries(entries, true, &error)) {
-      QMessageBox::warning(this, "恢复失败", error);
+      MessageDialog::warning(this, "恢复失败", error);
       return false;
     }
   }
 
-  QMessageBox::information(this, "提示", "恢复完成");
+  MessageDialog::success(this, "提示", "恢复完成");
   return true;
 }
 
@@ -634,14 +634,14 @@ bool BackupAndRecoveryDialog::appendRecovery(QString password) {
   QJsonDocument document;
   QString error;
   if (!loadBackupDocument(recoveryFilePath, password, &document, &error)) {
-    QMessageBox::warning(this, "恢复失败", error);
+    MessageDialog::warning(this, "恢复失败", error);
     return false;
   }
 
   if (document.isObject()) {
     BackupEntry entry = entryFromJson(document.object());
     if (!importSingleEntry(entry, false, &error)) {
-      QMessageBox::warning(this, "恢复失败", error);
+      MessageDialog::warning(this, "恢复失败", error);
       return false;
     }
   } else if (document.isArray()) {
@@ -653,16 +653,16 @@ bool BackupAndRecoveryDialog::appendRecovery(QString password) {
       }
     }
     if (entries.size() != array.size() || entries.isEmpty()) {
-      QMessageBox::warning(this, "恢复失败",
+      MessageDialog::warning(this, "恢复失败",
                            "备份内容无效或没有可恢复的资产。");
       return false;
     }
     if (!importEntries(entries, false, &error)) {
-      QMessageBox::warning(this, "恢复失败", error);
+      MessageDialog::warning(this, "恢复失败", error);
       return false;
     }
   }
 
-  QMessageBox::information(this, "提示", "恢复完成");
+  MessageDialog::success(this, "提示", "恢复完成");
   return true;
 }

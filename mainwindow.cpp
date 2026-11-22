@@ -12,7 +12,6 @@
 #include <QKeySequence>
 #include <QLabel>
 #include <QMenu>
-#include <QMessageBox>
 #include <QProcess>
 #include <QPushButton>
 #include <QScreen>
@@ -37,6 +36,8 @@
 #include "ui_mainwindow.h"
 #include "vncconsole.h"
 #include "vncviewerwidget.h"
+#include "components/messagedialog.h"
+
 extern "C" {
 #ifdef XFREE_RDP
 //#include "xfreerdp/xfreerdp.h"
@@ -171,7 +172,7 @@ void MainWindow::initUI() {
   }
 
   connect(this, &MainWindow::alertErrorMessageBox, this,
-          [=](QString msg) { QMessageBox::warning(this, "错误提示", msg); });
+          [=](QString msg) { MessageDialog::warning(this, "错误提示", msg); });
 
   QMenu *settingsMenu = ui->menubar->addMenu(tr("设置(&S)"));
   QAction *assetManagerAction = settingsMenu->addAction(tr("资产管理..."));
@@ -465,7 +466,7 @@ void MainWindow::openSSHConnect(ConnectInfo connectInfo) {
 
 void MainWindow::openSerialConnect(ConnectInfo connectInfo) {
   if (connectInfo.serialPortName.trimmed().isEmpty()) {
-    QMessageBox::warning(this, "错误", "该连接未配置串口设备");
+    MessageDialog::warning(this, "错误", "该连接未配置串口设备");
     return;
   }
 
@@ -497,7 +498,7 @@ static void vncErrorCallback(char *msg) {
 void MainWindow::openVNCConnect(ConnectInfo connectInfo) {
   if (connectInfo.hostName.isEmpty() || connectInfo.vncPassword.isEmpty() ||
       connectInfo.vncPort == 0) {
-    QMessageBox::warning(this, "错误", "VNC认证配置错误");
+    MessageDialog::warning(this, "错误", "VNC认证配置错误");
     return;
   }
 
@@ -520,7 +521,7 @@ void MainWindow::openVNCConnect(ConnectInfo connectInfo) {
 void MainWindow::openRDPConnect(ConnectInfo connectInfo) {
   if (connectInfo.hostName.isEmpty() || connectInfo.rdpUserName.isEmpty() ||
       connectInfo.rdpPassword.isEmpty() || connectInfo.rdpPort == 0) {
-    QMessageBox::warning(this, "错误", "RDP认证配置错误");
+    MessageDialog::warning(this, "错误", "RDP认证配置错误");
     return;
   }
   std::thread t([=]() {

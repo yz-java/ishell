@@ -5,16 +5,15 @@
 #endif
 
 #include <QHBoxLayout>
-#include <QMessageBox>
 #include <QPointer>
 #include <QResizeEvent>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
 
-#include "components/alertwindow.h"
 #include "components/connectionstatusoverlay.h"
 #include "components/folderitemwidget.h"
 #include "sftpclient.h"
+#include "components/messagedialog.h"
 
 SftpDialog::SftpDialog(QWidget *parent, const ConnectInfo &info)
     : QWidget(parent), connectInfo(info) {
@@ -172,12 +171,7 @@ void SftpDialog::sftpConnect() {
             if (!clientGuard || sftpClient != clientGuard.data()) {
               return;
             }
-            AlertWindow *alertWindow = new AlertWindow(this, true);
-            alertWindow->setTitleText(tr("错误提示"));
-            alertWindow->setContentText(message);
-            alertWindow->confirmButtonHide();
-            alertWindow->setCancelButtonText(tr("关闭"));
-            alertWindow->show();
+            MessageDialog::warning(this, tr("错误提示"), message);
           },
           Qt::QueuedConnection);
 
@@ -186,7 +180,7 @@ void SftpDialog::sftpConnect() {
             if (!clientGuard || sftpClient != clientGuard.data()) {
               return;
             }
-            QMessageBox::information(this, tr("提示"), message);
+            MessageDialog::success(this, tr("提示"), message);
           },
           Qt::QueuedConnection);
 

@@ -424,14 +424,6 @@ QToolTip {
     padding: 6px 8px;
 }
 
-QMessageBox {
-    background-color: #ffffff;
-}
-
-QMessageBox QLabel {
-    color: #1e293b;
-}
-
 
 /* ---------- Asset sidebar ---------- */
 
@@ -470,6 +462,26 @@ QToolButton#sidebarIconButton:hover {
 }
 
 QToolButton#sidebarIconButton:pressed {
+    background-color: #dbeafe;
+}
+
+/* 侧边栏分组行右侧的“新增连接”按钮 */
+QWidget#assetGroupActionHost {
+    background: transparent;
+}
+
+QToolButton#assetRowAction {
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-radius: 6px;
+}
+
+QToolButton#assetRowAction:hover {
+    background-color: #eff6ff;
+    border-color: #bfdbfe;
+}
+
+QToolButton#assetRowAction:pressed {
     background-color: #dbeafe;
 }
 
@@ -556,4 +568,109 @@ QStackedWidget#connectionStack {
 
 QWidget#sshFilePanel {
     background-color: #f5f7fb;
+}
+
+/* ---------- Embedded transfer panel ---------- */
+
+QWidget#transferPanel {
+    background-color: #ffffff;
+    border-top: 1px solid #e2e8f0;
+}
+
+QWidget#transferPanelHeader {
+    background-color: #f8fafc;
+    border-bottom: 1px solid #e2e8f0;
+}
+
+QLabel#transferPanelTitle {
+    color: #0f172a;
+    font-weight: 600;
+}
+
+QLabel#transferPanelSummary {
+    color: #64748b;
+    font-size: 12px;
+}
+
+QLabel#transferSpeedLabel {
+    color: #475569;
+    font-size: 12px;
+}
+
+QToolButton#transferPanelCollapseButton {
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    padding: 4px;
+}
+
+QToolButton#transferPanelCollapseButton:hover {
+    background-color: #eff6ff;
+    border-color: #bfdbfe;
+}
+
+QToolButton#transferPanelCollapseButton:pressed {
+    background-color: #dbeafe;
+}
+
+QPushButton#transferToggleButton {
+    padding: 4px 10px;
+}
+
+QPushButton#transferToggleButton:checked {
+    background-color: #eff6ff;
+    color: #1d4ed8;
+    border-color: #93c5fd;
+}
+
+QWidget#transferPanel QTreeWidget#transferTaskList {
+    border: none;
+    border-radius: 0;
+}
+
+/* ---------- Message dialog ---------- */
+
+QDialog#messageDialog {
+    background-color: transparent;
+}
+
+QFrame#messageDialogCard {
+    background-color: #ffffff;
+    border: 1px solid #cbd5e1;
+    border-radius: 12px;
+}
+
+QLabel#messageDialogTitle {
+    color: #0f172a;
+}
+
+QTextBrowser#messageDialogBody {
+    background-color: #ffffff;
+    border: none;
+    border-radius: 0;
+    /* 覆盖全局输入框的 padding，否则正文两侧会多出 8px、高度算不准。 */
+    padding: 0;
+    color: #475569;
+    selection-background-color: #dbeafe;
+    selection-color: #1e3a8a;
+}
+
+QFrame#messageDialogSeparator {
+    background-color: #e2e8f0;
+    border: none;
+}
+
+QToolButton#messageDialogCloseButton {
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-radius: 6px;
+}
+
+QToolButton#messageDialogCloseButton:hover {
+    background-color: #fee2e2;
+    border-color: #fecaca;
+}
+
+QToolButton#messageDialogCloseButton:pressed {
+    background-color: #fecaca;
 }

@@ -4,7 +4,6 @@
 #include <QFileDialog>
 #include <QIntValidator>
 #include <QList>
-#include <QMessageBox>
 #include <QSerialPortInfo>
 #include <QSignalBlocker>
 #include <QSizePolicy>
@@ -12,6 +11,7 @@
 #include "apptheme.h"
 #include "db/connectdao.h"
 #include "ui_connecteditui.h"
+#include "components/messagedialog.h"
 
 namespace {
 
@@ -326,13 +326,13 @@ void ConnectEditUI::on_save_clicked() {
     bool result = ConnectDao::GetInstance()->addConnectInfo(&info);
     if (result) {
       emit addSuccess(info);
-      QMessageBox::information(this, "提示", "资源添加成功");
+      MessageDialog::success(this, "提示", "资源添加成功");
     }
   } else {
     bool result = ConnectDao::GetInstance()->updateConnectById(info);
     if (result) {
       emit updateSuccess(info);
-      QMessageBox::information(this, "提示", "资源更新成功");
+      MessageDialog::success(this, "提示", "资源更新成功");
       this->close();
     }
   }
