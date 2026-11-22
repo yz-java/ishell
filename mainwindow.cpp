@@ -68,11 +68,10 @@ MainWindow::MainWindow(QWidget *parent)
 }
 
 void MainWindow::initUI() {
-  ui->tabWidget->setTabPosition(QTabWidget::North);
-  ui->tabWidget->setFocusPolicy(Qt::NoFocus);
-  ui->tabWidget->setUsesScrollButtons(true);
-  ui->tabWidget->setTabsClosable(true);
-  ui->tabWidget->setIconSize(QSize(18, 18));
+  connect(ui->tabWidget, &SessionTabs::tabCloseRequested, this,
+          &MainWindow::closeSessionTab);
+  connect(ui->tabWidget, &SessionTabs::newTabRequested, this,
+          &MainWindow::openLocalTerminal);
   if (ui->centralwidget && ui->centralwidget->layout()) {
     ui->centralwidget->layout()->setContentsMargins(0, 0, 0, 0);
     ui->centralwidget->layout()->setSpacing(0);
@@ -135,9 +134,6 @@ void MainWindow::initUI() {
     connect(sidebarAction_, &QAction::toggled, this,
             [this](bool checked) { setSidebarVisible(checked); });
 
-    // 页签栏左上角常驻开关：侧边栏隐藏后不用再进菜单。
-    // QTabWidget 的 corner widget 内容区比整条 tabBar 略偏下；水平方向
-    // 由定宽容器留边，垂直方向在 QSS 里对图标做 6px 的视觉校正。
     QWidget *toggleHost = new QWidget(ui->tabWidget);
     toggleHost->setObjectName(QStringLiteral("sidebarToggleHost"));
     toggleHost->setFixedWidth(40);
@@ -155,7 +151,7 @@ void MainWindow::initUI() {
 
     toggleLayout->addWidget(sidebarToggleButton_, 0, Qt::AlignHCenter);
 
-    ui->tabWidget->setCornerWidget(toggleHost, Qt::TopLeftCorner);
+    ui->tabWidget->setLeadingWidget(toggleHost);
     connect(sidebarToggleButton_, &QToolButton::clicked, this, [this]() {
       setSidebarVisible(!(assetSidebar_ && assetSidebar_->isVisible()));
     });
@@ -398,10 +394,6 @@ void MainWindow::closeEvent(QCloseEvent *event) {
   QMainWindow::closeEvent(event);
 }
 
-void MainWindow::resizeEvent(QResizeEvent *event) {
-  QMainWindow::resizeEvent(event);
-}
-
 void MainWindow::keyPressEvent(QKeyEvent *e) {}
 
 MainWindow::~MainWindow() {
@@ -412,12 +404,7 @@ MainWindow::~MainWindow() {
   delete ui;
 }
 
-void MainWindow::on_tabWidget_currentChanged(int index) {
-  qDebug() << index;
-  currentIndex = index;
-}
-
-void MainWindow::on_tabWidget_tabCloseRequested(int index) {
+void MainWindow::closeSessionTab(int index) {
   qDebug() << "close ==> " << index;
   if (index < 0 || index >= ui->tabWidget->count()) {
     return;
@@ -453,7 +440,7 @@ void MainWindow::openSSHConnect(ConnectInfo connectInfo) {
   connect(console, &NativeConsole::closeRequested, this, [this, console]() {
     const int index = ui->tabWidget->indexOf(console);
     if (index >= 0) {
-      on_tabWidget_tabCloseRequested(index);
+      closeSessionTab(index);
     }
   });
   ui->tabWidget->insertTab(count, console, QIcon(":/icons/console.png"),
@@ -478,7 +465,7 @@ void MainWindow::openSerialConnect(ConnectInfo connectInfo) {
   connect(console, &SerialConsole::closeRequested, this, [this, console]() {
     const int index = ui->tabWidget->indexOf(console);
     if (index >= 0) {
-      on_tabWidget_tabCloseRequested(index);
+      closeSessionTab(index);
     }
   });
   ui->tabWidget->insertTab(count, console, QIcon(":/icons/console.png"),
@@ -546,7 +533,7 @@ void MainWindow::openSFTPConnect(ConnectInfo connectInfo) {
   connect(sftpDialog, &SftpDialog::closeRequested, this, [this, sftpDialog]() {
     const int index = ui->tabWidget->indexOf(sftpDialog);
     if (index >= 0) {
-      on_tabWidget_tabCloseRequested(index);
+      closeSessionTab(index);
     }
   });
   sftpDialog->setProperty("type", "sftp");

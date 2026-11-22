@@ -33,7 +33,6 @@ class MainWindow : public QMainWindow {
   ~MainWindow();
 
  protected:
-  void resizeEvent(QResizeEvent *);
   //组合按键处理
   void keyPressEvent(QKeyEvent *e);
   void closeEvent(QCloseEvent *event) override;
@@ -42,10 +41,6 @@ class MainWindow : public QMainWindow {
   void alertErrorMessageBox(QString msg);
 
  private slots:
-  void on_tabWidget_currentChanged(int index);
-
-  void on_tabWidget_tabCloseRequested(int index);
-
   void openSSHConnect(ConnectInfo connectInfo);
 
   void openSerialConnect(ConnectInfo connectInfo);
@@ -68,7 +63,6 @@ class MainWindow : public QMainWindow {
   };
 
   Ui::MainWindow *ui;
-  int currentIndex;
   ConnectManagerUI *assetSidebar_ = nullptr;
   QSplitter *mainSplitter_ = nullptr;
   QAction *sidebarAction_ = nullptr;
@@ -76,6 +70,7 @@ class MainWindow : public QMainWindow {
   int sidebarWidth_ = 280;
   void initUI();
   void openLocalTerminal();
+  void closeSessionTab(int index);
   void setSidebarVisible(bool visible);
   void detachVncPage(VncConsole *page, bool fullScreen);
   void redockVncPage(VncConsole *page);

@@ -19,13 +19,15 @@ QMenuBar {
     color: #334155;
     border: none;
     border-bottom: 1px solid #e2e8f0;
-    padding: 2px 8px;
+    /* Keep the first menu flush with the window edge; items keep their own padding. */
+    padding: 2px 0;
 }
 
 QMenuBar::item {
     background: transparent;
     color: #334155;
-    padding: 6px 12px;
+    /* Smaller left padding keeps the first menu aligned with the content. */
+    padding: 6px 12px 6px 6px;
     border-radius: 6px;
 }
 
@@ -72,8 +74,32 @@ QTabWidget::pane {
     border-top: 1px solid #e2e8f0;
 }
 
-QTabBar {
+QTabBar,
+QWidget#sessionTabStrip,
+QScrollArea#sessionTabScrollArea,
+QWidget#sessionTabViewport,
+QWidget#sessionTabContent {
     background-color: #ffffff;
+}
+
+QStackedWidget#sessionTabPages {
+    border-top: 1px solid #e2e8f0;
+}
+
+QScrollBar#sessionTabScrollBar:horizontal {
+    background: #f1f5f9;
+    height: 7px;
+    margin: 0;
+}
+
+QScrollBar#sessionTabScrollBar::handle:horizontal {
+    background: #94a3b8;
+    border-radius: 3px;
+    min-width: 24px;
+}
+
+QScrollBar#sessionTabScrollBar::handle:horizontal:hover {
+    background: #64748b;
 }
 
 QTabBar::tab {
@@ -417,9 +443,9 @@ QProgressBar::chunk {
 /* ---------- Misc ---------- */
 
 QToolTip {
-    background-color: #0f172a;
-    color: #e2e8f0;
-    border: 1px solid #1e293b;
+    background-color: #ffffff;
+    color: #334155;
+    border: 1px solid #e2e8f0;
     border-radius: 6px;
     padding: 6px 8px;
 }
@@ -529,16 +555,22 @@ QToolButton#sidebarToggleButton {
     background-color: transparent;
     border: 1px solid transparent;
     border-radius: 6px;
-    /* corner widget 内容区比 tabBar 中心低，稍微抬高图标。 */
-    padding-bottom: 6px;
 }
 
-QToolButton#sidebarToggleButton:hover {
+QToolButton#tabBarAddButton {
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-radius: 6px;
+}
+
+QToolButton#sidebarToggleButton:hover,
+QToolButton#tabBarAddButton:hover {
     background-color: #eff6ff;
     border-color: #bfdbfe;
 }
 
-QToolButton#sidebarToggleButton:pressed {
+QToolButton#sidebarToggleButton:pressed,
+QToolButton#tabBarAddButton:pressed {
     background-color: #dbeafe;
 }
 

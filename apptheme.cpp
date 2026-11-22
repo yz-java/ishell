@@ -53,8 +53,8 @@ void applyAppTheme(QApplication &app) {
   palette.setColor(QPalette::Highlight, QColor(QStringLiteral("#2563eb")));
   palette.setColor(QPalette::HighlightedText, QColor(QStringLiteral("#ffffff")));
   palette.setColor(QPalette::Link, QColor(QStringLiteral("#2563eb")));
-  palette.setColor(QPalette::ToolTipBase, QColor(QStringLiteral("#0f172a")));
-  palette.setColor(QPalette::ToolTipText, QColor(QStringLiteral("#e2e8f0")));
+  palette.setColor(QPalette::ToolTipBase, QColor(QStringLiteral("#ffffff")));
+  palette.setColor(QPalette::ToolTipText, QColor(QStringLiteral("#334155")));
   palette.setColor(QPalette::Disabled, QPalette::WindowText,
                    QColor(QStringLiteral("#94a3b8")));
   palette.setColor(QPalette::Disabled, QPalette::Text,
