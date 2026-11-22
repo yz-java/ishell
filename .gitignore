@@ -3,3 +3,5 @@ build/
 CMakeLists.txt.user
 build-terminal/
 build-native/
+dist/
+build-deb/

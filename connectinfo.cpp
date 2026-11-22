@@ -1,10 +1,29 @@
-﻿#include "connectinfo.h"
+#include "connectinfo.h"
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 ConnectInfo::ConnectInfo()
 {
 
+}
+
+void ConnectInfo::normalizeSerialSettings(){
+    serialPortName = serialPortName.trimmed();
+    if(serialBaudRate <= 0){
+        serialBaudRate = 115200;
+    }
+    if(serialDataBits < 5 || serialDataBits > 8){
+        serialDataBits = 8;
+    }
+    if(serialParity < 0 || serialParity > 4){
+        serialParity = 0;
+    }
+    if(serialStopBits < 0 || serialStopBits > 2){
+        serialStopBits = 0;
+    }
+    if(serialFlowControl < 0 || serialFlowControl > 2){
+        serialFlowControl = 0;
+    }
 }
 
 ConnectInfo ConnectInfo::jsonStrToConnectInfo(QString jsonStr){
@@ -58,5 +77,13 @@ ConnectInfo ConnectInfo::jsonObjToConnectInfo(QJsonObject obj){
     info.rdpUserName=rdpUserName;
     info.rdpPassword=rdpPassword;
     info.rdpPort=rdpPort==0?3389:rdpPort;
+
+    info.serialPortName=obj.take("serialPortName").toString();
+    info.serialBaudRate=obj.take("serialBaudRate").toInt();
+    info.serialDataBits=obj.take("serialDataBits").toInt();
+    info.serialParity=obj.take("serialParity").toInt();
+    info.serialStopBits=obj.take("serialStopBits").toInt();
+    info.serialFlowControl=obj.take("serialFlowControl").toInt();
+    info.normalizeSerialSettings();
     return info;
 }

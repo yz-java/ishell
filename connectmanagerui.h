@@ -1,4 +1,4 @@
-﻿#ifndef CONNECTMANAGERUI_H
+#ifndef CONNECTMANAGERUI_H
 #define CONNECTMANAGERUI_H
 
 #include <QDialog>
@@ -66,6 +66,8 @@ class ConnectManagerUI : public QWidget {
 
  signals:
   void openSSHConnect(ConnectInfo connectInfo);
+
+  void openSerialConnect(ConnectInfo connectInfo);
 
   void openVNCConnect(ConnectInfo connectInfo);
 

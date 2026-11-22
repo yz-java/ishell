@@ -6,6 +6,7 @@
 #include <QDir>
 #include <QFile>
 #include <QGridLayout>
+#include <QGuiApplication>
 #include <QHostInfo>
 #include <QKeyEvent>
 #include <QKeySequence>
@@ -16,19 +17,21 @@
 #include <QPushButton>
 #include <QScreen>
 #include <QSettings>
-#include <QTimer>
 #include <QSignalBlocker>
 #include <QSplitter>
 #include <QThread>
+#include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
 
 #include <thread>
 
+#include "aboutdialog.h"
 #include "connectmanagerui.h"
 #include "db/dbutil.h"
 #include "localconsole.h"
 #include "nativeconsole.h"
+#include "serialconsole.h"
 #include "sftpdialog.h"
 #include "terminal/terminalsettingsdialog.h"
 #include "ui_mainwindow.h"
@@ -51,8 +54,10 @@ MainWindow::MainWindow(QWidget *parent)
   qDebug() << "main ThreadId is" << QThread::currentThreadId();
 
   setMinimumSize(800, 600);
-  //  setMaximumSize(1280, 720);
-  //  setMinimumSize(1920, 1080);
+  // setGeometry 会同时设置位置和大小，窗口框架由窗口管理器贴合可用区域。
+  if (QScreen *screen = QGuiApplication::primaryScreen()) {
+    setGeometry(screen->availableGeometry());
+  }
 
   QDir dir;
   dir.mkdir(Common::workspacePath);
@@ -75,10 +80,9 @@ void MainWindow::initUI() {
   mainwindow = this;
 
   QSettings settings;
-  sidebarWidth_ =
-      qBound(220, settings.value(QStringLiteral("ui/assetSidebarWidth"), 280)
-                       .toInt(),
-             420);
+  sidebarWidth_ = qBound(
+      220, settings.value(QStringLiteral("ui/assetSidebarWidth"), 280).toInt(),
+      420);
   const bool sidebarVisible =
       settings.value(QStringLiteral("ui/assetSidebarVisible"), true).toBool();
 
@@ -92,8 +96,8 @@ void MainWindow::initUI() {
     mainSplitter_->setChildrenCollapsible(false);
     mainSplitter_->setHandleWidth(1);
 
-    assetSidebar_ = new ConnectManagerUI(
-        mainSplitter_, ConnectManagerUI::Mode::Sidebar);
+    assetSidebar_ =
+        new ConnectManagerUI(mainSplitter_, ConnectManagerUI::Mode::Sidebar);
     assetSidebar_->setMinimumWidth(210);
     assetSidebar_->setMaximumWidth(420);
     mainSplitter_->addWidget(assetSidebar_);
@@ -104,6 +108,8 @@ void MainWindow::initUI() {
 
     connect(assetSidebar_, &ConnectManagerUI::openSSHConnect, this,
             &MainWindow::openSSHConnect);
+    connect(assetSidebar_, &ConnectManagerUI::openSerialConnect, this,
+            &MainWindow::openSerialConnect);
     connect(assetSidebar_, &ConnectManagerUI::openVNCConnect, this,
             &MainWindow::openVNCConnect);
     connect(assetSidebar_, &ConnectManagerUI::openRDPConnect, this,
@@ -117,17 +123,15 @@ void MainWindow::initUI() {
       }
     });
 
-    mainSplitter_->setSizes(QList<int>()
-                            << sidebarWidth_
-                            << qMax(1, width() - sidebarWidth_));
+    mainSplitter_->setSizes(QList<int>() << sidebarWidth_
+                                         << qMax(1, width() - sidebarWidth_));
 
     QMenu *viewMenu = ui->menubar->addMenu(tr("视图(&V)"));
     sidebarAction_ = viewMenu->addAction(tr("资产侧边栏"));
     sidebarAction_->setCheckable(true);
     sidebarAction_->setChecked(sidebarVisible);
     sidebarAction_->setIcon(QIcon(QStringLiteral(":/icons/sidebar_hide.png")));
-    sidebarAction_->setShortcut(
-        QKeySequence(QStringLiteral("Ctrl+Shift+B")));
+    sidebarAction_->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+B")));
     connect(sidebarAction_, &QAction::toggled, this,
             [this](bool checked) { setSidebarVisible(checked); });
 
@@ -157,6 +161,14 @@ void MainWindow::initUI() {
     });
 
     setSidebarVisible(sidebarVisible);
+    // initUI 在窗口显示后才会执行，但 splitter 仍要等布局激活才有最终宽度。
+    // Qt 5.15 下如果只按创建时的宽度调用 setSizes，侧边栏会被压成一条；
+    // 这里在事件循环空闲时再应用一次，确保各 Qt 5 版本表现一致。
+    QTimer::singleShot(0, this, [this]() {
+      if (assetSidebar_) {
+        setSidebarVisible(assetSidebar_->isVisible());
+      }
+    });
   }
 
   connect(this, &MainWindow::alertErrorMessageBox, this,
@@ -180,6 +192,12 @@ void MainWindow::initUI() {
     dialog.exec();
   });
 
+  QMenu *helpMenu = ui->menubar->addMenu(tr("帮助(&H)"));
+  QAction *aboutAction = helpMenu->addAction(tr("关于 ishell(&A)"));
+  aboutAction->setIcon(QIcon(QStringLiteral(":/logo.png")));
+  connect(aboutAction, &QAction::triggered, this,
+          [this]() { showAboutDialog(this); });
+
   // 默认页：根据操作系统打开本机默认命令行。
   openLocalTerminal();
 }
@@ -202,6 +220,11 @@ void MainWindow::openAssetManager() {
           [this, &dialog](ConnectInfo info) {
             dialog.accept();
             openSSHConnect(info);
+          });
+  connect(manager, &ConnectManagerUI::openSerialConnect, &dialog,
+          [this, &dialog](ConnectInfo info) {
+            dialog.accept();
+            openSerialConnect(info);
           });
   connect(manager, &ConnectManagerUI::openVNCConnect, &dialog,
           [this, &dialog](ConnectInfo info) {
@@ -247,12 +270,10 @@ void MainWindow::setSidebarVisible(bool visible) {
     sidebarAction_->setChecked(visible);
   }
 
-  const QIcon toggleIcon(
-      visible ? QStringLiteral(":/icons/sidebar_hide.png")
-              : QStringLiteral(":/icons/sidebar_show.png"));
-  const QString toggleTip =
-      visible ? tr("隐藏资产侧边栏 (Ctrl+Shift+B)")
-              : tr("显示资产侧边栏 (Ctrl+Shift+B)");
+  const QIcon toggleIcon(visible ? QStringLiteral(":/icons/sidebar_hide.png")
+                                 : QStringLiteral(":/icons/sidebar_show.png"));
+  const QString toggleTip = visible ? tr("隐藏资产侧边栏 (Ctrl+Shift+B)")
+                                    : tr("显示资产侧边栏 (Ctrl+Shift+B)");
   if (sidebarToggleButton_) {
     sidebarToggleButton_->setIcon(toggleIcon);
     sidebarToggleButton_->setToolTip(toggleTip);
@@ -266,8 +287,8 @@ void MainWindow::setSidebarVisible(bool visible) {
 
 void MainWindow::openLocalTerminal() {
   LocalConsole *console = new LocalConsole(this);
-  const int index = ui->tabWidget->addTab(
-      console, QIcon(":/icons/console.png"), tr("本地终端"));
+  const int index = ui->tabWidget->addTab(console, QIcon(":/icons/console.png"),
+                                          tr("本地终端"));
   ui->tabWidget->setTabToolTip(index, console->shellPath());
   ui->tabWidget->setCurrentIndex(index);
 }
@@ -336,8 +357,8 @@ void MainWindow::redockVncPage(VncConsole *page) {
   page->setDetached(false);
   page->setFullScreen(false);
 
-  const int index = ui->tabWidget->insertTab(info.index, page, info.icon,
-                                             info.title);
+  const int index =
+      ui->tabWidget->insertTab(info.index, page, info.icon, info.title);
   ui->tabWidget->setTabToolTip(index, info.tooltip);
   ui->tabWidget->setCurrentIndex(index);
   window->deleteLater();
@@ -386,8 +407,7 @@ void MainWindow::keyPressEvent(QKeyEvent *e) {}
 MainWindow::~MainWindow() {
   closeDetachedVncPages();
   if (assetSidebar_) {
-    QSettings().setValue(QStringLiteral("ui/assetSidebarWidth"),
-                         sidebarWidth_);
+    QSettings().setValue(QStringLiteral("ui/assetSidebarWidth"), sidebarWidth_);
   }
   delete ui;
 }
@@ -411,6 +431,8 @@ void MainWindow::on_tabWidget_tabCloseRequested(int index) {
     static_cast<NativeConsole *>(page)->close();
   } else if (type == "sftp") {
     static_cast<SftpDialog *>(page)->close();
+  } else if (type == "serial") {
+    page->close();
   } else if (type == "local") {
     page->close();
   }
@@ -440,6 +462,33 @@ void MainWindow::openSSHConnect(ConnectInfo connectInfo) {
   ui->tabWidget->setTabToolTip(count, connectInfo.hostName);
   ui->tabWidget->setCurrentIndex(count);
   ui->tabWidget->widget(count)->setProperty("type", "ssh");
+}
+
+void MainWindow::openSerialConnect(ConnectInfo connectInfo) {
+  if (connectInfo.serialPortName.trimmed().isEmpty()) {
+    QMessageBox::warning(this, "错误", "该连接未配置串口设备");
+    return;
+  }
+
+  const QString title = connectInfo.name.trimmed().isEmpty()
+                            ? connectInfo.serialPortName
+                            : connectInfo.name;
+  const int count = ui->tabWidget->count();
+  SerialConsole *console = new SerialConsole(this, connectInfo);
+  connect(console, &SerialConsole::closeRequested, this, [this, console]() {
+    const int index = ui->tabWidget->indexOf(console);
+    if (index >= 0) {
+      on_tabWidget_tabCloseRequested(index);
+    }
+  });
+  ui->tabWidget->insertTab(count, console, QIcon(":/icons/console.png"),
+                           title + "-串口");
+  ui->tabWidget->setTabToolTip(
+      count, QStringLiteral("%1 · %2")
+                 .arg(connectInfo.serialPortName)
+                 .arg(connectInfo.serialBaudRate));
+  ui->tabWidget->setCurrentIndex(count);
+  console->setProperty("type", "serial");
 }
 
 static void vncErrorCallback(char *msg) {
@@ -494,13 +543,12 @@ void MainWindow::openRDPConnect(ConnectInfo connectInfo) {
 
 void MainWindow::openSFTPConnect(ConnectInfo connectInfo) {
   SftpDialog *sftpDialog = new SftpDialog(this, connectInfo);
-  connect(sftpDialog, &SftpDialog::closeRequested, this,
-          [this, sftpDialog]() {
-            const int index = ui->tabWidget->indexOf(sftpDialog);
-            if (index >= 0) {
-              on_tabWidget_tabCloseRequested(index);
-            }
-          });
+  connect(sftpDialog, &SftpDialog::closeRequested, this, [this, sftpDialog]() {
+    const int index = ui->tabWidget->indexOf(sftpDialog);
+    if (index >= 0) {
+      on_tabWidget_tabCloseRequested(index);
+    }
+  });
   sftpDialog->setProperty("type", "sftp");
   //  sftpDialog->show();
   int count = ui->tabWidget->count();

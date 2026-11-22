@@ -543,6 +543,17 @@ QLabel#sessionHostLabel {
     padding-right: 6px;
 }
 
+QLabel#serialHintLabel {
+    color: #64748b;
+    font-size: 11px;
+}
+
+QStackedWidget#connectionStack {
+    background-color: #f5f7fb;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+}
+
 QWidget#sshFilePanel {
     background-color: #f5f7fb;
 }

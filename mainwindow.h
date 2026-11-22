@@ -48,6 +48,8 @@ class MainWindow : public QMainWindow {
 
   void openSSHConnect(ConnectInfo connectInfo);
 
+  void openSerialConnect(ConnectInfo connectInfo);
+
   void openVNCConnect(ConnectInfo connectInfo);
 
   void openRDPConnect(ConnectInfo connectInfo);

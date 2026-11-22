@@ -9,6 +9,38 @@ endif(WIN32)
 
 project(ishell)
 
+# 版本号：命令行 -DISHELL_VERSION=... 或环境变量 ISHELL_VERSION 优先；
+# 两者都没有时使用当前 git 提交的短哈希，便于从 About 对话框直接定位构建。
+# 发布打包脚本会显式传入 appversion.h 中的版本号。
+set(ISHELL_GIT_COMMIT "")
+set(ISHELL_GIT_RESULT "1")
+if(DEFINED ISHELL_VERSION AND NOT "${ISHELL_VERSION}" STREQUAL "")
+  # 使用调用方指定的版本。
+elseif(DEFINED ENV{ISHELL_VERSION} AND NOT "$ENV{ISHELL_VERSION}" STREQUAL "")
+  set(ISHELL_VERSION "$ENV{ISHELL_VERSION}")
+else()
+  find_package(Git QUIET)
+  if(GIT_EXECUTABLE)
+    execute_process(
+      COMMAND "${GIT_EXECUTABLE}" rev-parse --short HEAD
+      WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+      OUTPUT_VARIABLE ISHELL_GIT_COMMIT
+      OUTPUT_STRIP_TRAILING_WHITESPACE
+      ERROR_QUIET
+      RESULT_VARIABLE ISHELL_GIT_RESULT)
+  endif()
+  if(ISHELL_GIT_RESULT STREQUAL "0" AND
+     NOT "${ISHELL_GIT_COMMIT}" STREQUAL "")
+    set(ISHELL_VERSION "${ISHELL_GIT_COMMIT}")
+  else()
+    set(ISHELL_VERSION "unknown")
+    message(WARNING
+      "无法获取 git 提交号，ISHELL_VERSION 回退为 unknown；"
+      "可用 -DISHELL_VERSION=... 指定版本")
+  endif()
+endif()
+message(STATUS "ishell version: ${ISHELL_VERSION}")
+
 # Sources are stored as UTF-8 without a BOM.  Without /utf-8, MSVC decodes them
 # with the system ANSI code page (for example 936/GBK) which breaks non-ASCII
 # string literals (C4819, then "C2001: newline in constant").  /utf-8 also sets
@@ -28,8 +60,8 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # set(CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH} "${CMAKE_SOURCE_DIR}/cmake/Modules/")
 
-find_package(QT NAMES Qt6 Qt5 COMPONENTS Widgets Concurrent Sql Network OpenGL REQUIRED)
-find_package(Qt${QT_VERSION_MAJOR} COMPONENTS Widgets Concurrent Sql Network OpenGL REQUIRED)
+find_package(QT NAMES Qt6 Qt5 COMPONENTS Widgets Concurrent Sql Network OpenGL SerialPort REQUIRED)
+find_package(Qt${QT_VERSION_MAJOR} COMPONENTS Widgets Concurrent Sql Network OpenGL SerialPort REQUIRED)
 
 add_subdirectory(third_party/libvterm)
 add_subdirectory(terminal)
@@ -108,6 +140,9 @@ ADD_EXECUTABLE(
   ${QRC_SOURCE_FILES}
 )
 
+target_compile_definitions(${PROJECT_NAME} PRIVATE
+  ISHELL_VERSION="${ISHELL_VERSION}")
+
 if(WIN32)
   target_compile_definitions(${PROJECT_NAME} PRIVATE  WIN32_LEAN_AND_MEAN)
 endif()
@@ -127,6 +162,7 @@ target_link_libraries(
   Qt${QT_VERSION_MAJOR}::Network
   Qt${QT_VERSION_MAJOR}::Concurrent
   Qt${QT_VERSION_MAJOR}::OpenGL
+  Qt${QT_VERSION_MAJOR}::SerialPort
   # $<IF:$<TARGET_EXISTS:Libssh2::libssh2_shared>,Libssh2::libssh2_shared,Libssh2::libssh2_static>
   libssh2::libssh2
   OpenSSL::SSL OpenSSL::Crypto

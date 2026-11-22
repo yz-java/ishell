@@ -1,4 +1,4 @@
-﻿#include "connectmanagerui.h"
+#include "connectmanagerui.h"
 
 #include <QAbstractItemView>
 #include <QAction>
@@ -62,10 +62,24 @@ QString assetToolTip(const ConnectInfo &info) {
   } else if (!info.hostName.isEmpty()) {
     tip += QStringLiteral("\n") + info.hostName;
   }
-  if (info.port > 0) {
+  if (info.port > 0 && !info.hostName.isEmpty()) {
     tip += QStringLiteral(":%1").arg(info.port);
   }
+  if (!info.serialPortName.isEmpty()) {
+    tip += QStringLiteral("\n串口：%1（%2）")
+               .arg(info.serialPortName)
+               .arg(info.serialBaudRate);
+  }
   return tip;
+}
+
+// 只配置了串口的资产用终端图标，避免在树里看起来像一台 SSH 服务器。
+QIcon assetIcon(const ConnectInfo &info) {
+  if (info.hostName.trimmed().isEmpty() &&
+      !info.serialPortName.trimmed().isEmpty()) {
+    return QIcon(QStringLiteral(":/icons/console.png"));
+  }
+  return QIcon(QStringLiteral(":/icons/server.png"));
 }
 
 QToolButton *createQuickAction(const QString &text, const QString &iconPath,
@@ -132,7 +146,7 @@ ConnectManagerUI::ConnectManagerUI(QWidget *parent, Mode mode)
 
     searchEdit_ = new QLineEdit(this);
     searchEdit_->setObjectName(QStringLiteral("assetSearch"));
-    searchEdit_->setPlaceholderText(tr("搜索名称、用户或主机..."));
+    searchEdit_->setPlaceholderText(tr("搜索名称、用户、主机或串口..."));
     searchEdit_->setClearButtonEnabled(true);
     rootlayout->addWidget(searchEdit_);
     connect(searchEdit_, &QLineEdit::textChanged, this,
@@ -144,7 +158,7 @@ ConnectManagerUI::ConnectManagerUI(QWidget *parent, Mode mode)
     QLabel *titleLabel = new QLabel(tr("资产管理"), this);
     titleLabel->setObjectName(QStringLiteral("pageTitle"));
     QLabel *subtitleLabel =
-        new QLabel(tr("双击打开 SSH，右键管理连接、分组与文件管理"), this);
+        new QLabel(tr("双击打开连接，右键管理连接、分组与文件管理"), this);
     subtitleLabel->setObjectName(QStringLiteral("pageSubtitle"));
     rootlayout->addWidget(titleLabel);
     rootlayout->addWidget(subtitleLabel);
@@ -203,7 +217,13 @@ ConnectManagerUI::ConnectManagerUI(QWidget *parent, Mode mode)
             qDebug() << "双击";
             ConnectInfo info = getConnectInfo(item);
             if (info.parentId != 0) {
-              emit openSSHConnect(info);
+              // 只配置了串口的资产（主机为空）双击直接打开串口，其余仍默认 SSH。
+              if (info.hostName.trimmed().isEmpty() &&
+                  !info.serialPortName.trimmed().isEmpty()) {
+                emit openSerialConnect(info);
+              } else {
+                emit openSSHConnect(info);
+              }
             }
           });
 
@@ -213,11 +233,11 @@ ConnectManagerUI::ConnectManagerUI(QWidget *parent, Mode mode)
   connect(treeView, SIGNAL(customContextMenuRequested(const QPoint &)), this,
           SLOT(popMenu(const QPoint &)));
 
-  treeView->setColumnCount(8);  // 隐藏列仍保存 id/parent_id 等数据。
+  treeView->setColumnCount(9);  // 隐藏列仍保存 id/parent_id 等数据。
   if (sidebarMode) {
     treeView->setHeaderHidden(true);
     treeView->setRootIsDecorated(true);
-    for (int column = 1; column < 8; ++column) {
+    for (int column = 1; column < 9; ++column) {
       treeView->hideColumn(column);
     }
     treeView->setColumnWidth(0, 200);
@@ -231,7 +251,8 @@ ConnectManagerUI::ConnectManagerUI(QWidget *parent, Mode mode)
                                             << "id"
                                             << "parent_id"
                                             << "VNC端口"
-                                            << "RDP端口");
+                                            << "RDP端口"
+                                            << "串口");
     treeView->setColumnWidth(0, 200);
     treeView->setColumnWidth(1, 150);
     treeView->header()->setStretchLastSection(true);
@@ -305,6 +326,13 @@ void ConnectManagerUI::popMenu(const QPoint &p) {
     connect(connectWell, &QAction::triggered,
             [&]() { emit openSSHConnect(info); });
     menu.addAction(connectWell);
+
+    if (!info.serialPortName.trimmed().isEmpty()) {
+      QAction *connectSerial = new QAction("串口连接", this);
+      connect(connectSerial, &QAction::triggered,
+              [&]() { emit openSerialConnect(info); });
+      menu.addAction(connectSerial);
+    }
 
     connectVNC = new QAction("VNC连接", this);
     connect(connectVNC, &QAction::triggered,
@@ -434,7 +462,7 @@ void ConnectManagerUI::refreshList(QTreeWidgetItem *item) {
     addChileItem(rootItem, info);
     //    QTreeWidgetItem *child = new QTreeWidgetItem(rootItem);
     //    child->setText(0, info.name);
-    //    child->setIcon(0, QIcon(":/icons/server.png"));
+    //    child->setIcon(0, assetIcon(info));
     //    child->setText(1, info.username);
     //    child->setText(2, info.hostName);
     //    if (info.port > 0) {
@@ -455,7 +483,7 @@ void ConnectManagerUI::refreshList(QTreeWidgetItem *item) {
 void ConnectManagerUI::addChileItem(QTreeWidgetItem *item, ConnectInfo info) {
   QTreeWidgetItem *child = new QTreeWidgetItem(item);
   child->setText(0, info.name);
-  child->setIcon(0, QIcon(":/icons/server.png"));
+  child->setIcon(0, assetIcon(info));
   child->setText(1, info.username);
   child->setText(2, info.hostName);
   //  child->setText(3, QString::number(info.port));
@@ -469,6 +497,9 @@ void ConnectManagerUI::addChileItem(QTreeWidgetItem *item, ConnectInfo info) {
   if (info.rdpPort > 0) {
     child->setText(7, QString::number(info.rdpPort));
   }
+  if (!info.serialPortName.isEmpty()) {
+    child->setText(8, info.serialPortName);
+  }
   child->setToolTip(0, assetToolTip(info));
   item->addChild(child);
 }
@@ -476,11 +507,12 @@ void ConnectManagerUI::addChileItem(QTreeWidgetItem *item, ConnectInfo info) {
 void ConnectManagerUI::upadateChileItem(QTreeWidgetItem *item,
                                         ConnectInfo info) {
   item->setText(0, info.name);
-  item->setIcon(0, QIcon(":/icons/server.png"));
+  item->setIcon(0, assetIcon(info));
   item->setText(1, info.username);
   item->setText(2, info.hostName);
   item->setText(3, QString::number(info.port));
   item->setText(4, QString::number(info.id));
+  item->setText(8, info.serialPortName);
   item->setToolTip(0, assetToolTip(info));
 }
 
@@ -513,7 +545,8 @@ bool ConnectManagerUI::filterItem(QTreeWidgetItem *item,
       item->text(0).contains(needle, Qt::CaseInsensitive) ||
       item->text(1).contains(needle, Qt::CaseInsensitive) ||
       item->text(2).contains(needle, Qt::CaseInsensitive) ||
-      item->text(3).contains(needle, Qt::CaseInsensitive);
+      item->text(3).contains(needle, Qt::CaseInsensitive) ||
+      item->text(8).contains(needle, Qt::CaseInsensitive);
 
   bool childMatches = false;
   for (int i = 0; i < item->childCount(); ++i) {
@@ -540,7 +573,8 @@ void ConnectManagerUI::refreshTreeWidget() {
     rootItem->setText(4, QString::number(info.id));
     rootItem->setToolTip(0, info.name);
     refreshList(rootItem);
-    rootItem->setExpanded(true);
+    // 侧边栏默认收起分组，避免资产多时占满侧栏；完整资产管理窗口仍默认展开。
+    rootItem->setExpanded(mode_ == Mode::Full);
   }
   if (searchEdit_) {
     applyFilter(searchEdit_->text());

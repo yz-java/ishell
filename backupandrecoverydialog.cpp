@@ -139,6 +139,12 @@ QByteArray toJsonBytes(const QList<ConnectInfo> &list,
     obj.insert("rdpUserName", info.rdpUserName);
     obj.insert("rdpPassword", info.rdpPassword);
     obj.insert("rdpPort", info.rdpPort);
+    obj.insert("serialPortName", info.serialPortName);
+    obj.insert("serialBaudRate", info.serialBaudRate);
+    obj.insert("serialDataBits", info.serialDataBits);
+    obj.insert("serialParity", info.serialParity);
+    obj.insert("serialStopBits", info.serialStopBits);
+    obj.insert("serialFlowControl", info.serialFlowControl);
 
     if (options.keyFiles) {
       appendKeyFile(obj, info, info.publicKeyPath, "publicKeyName",

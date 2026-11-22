@@ -1,6 +1,6 @@
 # ishell
 
-**一个把本地终端、SSH、SFTP/SCP 文件管理、VNC 远控和资产组织放进同一个窗口的跨平台桌面工作台。**
+**一个把本地终端、串口终端、SSH、SFTP/SCP 文件管理、VNC 远控和资产组织放进同一个窗口的跨平台桌面工作台。**
 
 ishell 使用 C++11 + Qt 编写，网络与渲染全部走原生实现：`libssh2` 负责 SSH / SFTP / SCP，
 `LibVNCServer`（rfbclient）负责 VNC，`libvterm` + `QPainter` 负责终端，VNC 画面通过 OpenGL 纹理上屏。
@@ -30,6 +30,7 @@ ishell 使用 C++11 + Qt 编写，网络与渲染全部走原生实现：`libssh
 | 模块 | 状态 | 说明 |
 |---|---|---|
 | 本地终端 | 已支持 | 启动即打开 `$SHELL` / `cmd.exe`，Unix 使用真实 PTY |
+| 串口终端 | 已支持 | 设备、波特率、数据位、校验位、停止位、流控可配置，原生终端渲染 |
 | SSH 会话 | 已支持 | 密码或公私钥认证、pty 尺寸同步、中文状态卡片 |
 | 文件管理 | 已支持 | SFTP / SCP 双传输方式，支持独立页签和 SSH 会话内嵌面板 |
 | VNC 远控 | 已支持 | 原生 RFB + OpenGL 渲染，可停靠页签、独立窗口、全屏 |
@@ -40,7 +41,7 @@ ishell 使用 C++11 + Qt 编写，网络与渲染全部走原生实现：`libssh
 ### 设计取舍
 
 - **原生渲染**：终端和 VNC 都不再经过 WebView，构建产物更小，也没有浏览器沙箱、输入法和剪贴板兼容问题。
-- **单窗口 + 页签**：本地终端、SSH、文件管理、VNC 都是页签；关闭最后一个页签会自动补回本地终端，不会留下空窗口。
+- **单窗口 + 页签**：本地终端、串口、SSH、文件管理、VNC 都是页签；关闭最后一个页签会自动补回本地终端，不会留下空窗口。
 - **资产常驻侧边栏**：主窗口左侧固定资产树，随时双击打开连接；需要完整列视图时再用独立资产管理窗口。
 - **状态可解释**：连接中、失败、断开都显示中文状态卡片，给出原因、排查建议和可复制的技术详情，而不是把原始错误直接刷进终端。
 - **线程边界清晰**：libssh2 / libvncclient 只在各自工作线程中使用，GUI 线程只负责界面与渲染。
@@ -64,7 +65,7 @@ ishell 使用 C++11 + Qt 编写，网络与渲染全部走原生实现：`libssh
 ### 环境要求
 
 - CMake ≥ 3.5（建议 3.16+）与支持 C++11 的编译器
-- Qt 5.12+（Widgets、Concurrent、Sql、Network、OpenGL）。当前代码按 Qt5 API 编写；
+- Qt 5.12+（Widgets、Concurrent、Sql、Network、OpenGL、SerialPort）。当前代码按 Qt5 API 编写；
   CMake 的 `find_package(QT NAMES Qt6 Qt5 ...)` 会优先探测 Qt6，如果系统同时装了 Qt6，
   请显式把 `CMAKE_PREFIX_PATH` 指向 Qt5。
 - OpenSSL
@@ -91,7 +92,7 @@ Qt 请通过 Qt 官方安装器或系统包管理器安装。Debian / Ubuntu 可
 
 ```bash
 sudo apt install build-essential cmake ninja-build \
-  qtbase5-dev qttools5-dev-tools \
+  qtbase5-dev qttools5-dev-tools libqt5serialport5-dev \
   libssl-dev libssh2-1-dev \
   libx11-dev libxext-dev libxcursor-dev libgl1-mesa-dev
 ```
@@ -145,6 +146,10 @@ cmake --build build -j
 - `build/ishell` —— 主程序
 - `build/terminal/term-demo` —— 终端组件的 demo / 自测程序
 
+不指定 `-DISHELL_VERSION` 时，CMake 会把当前 git 提交的短哈希作为版本号
+（例如 `11a1086`），About 对话框会直接显示它；发布打包脚本则显式使用
+`appversion.h` 中的版本号。
+
 ### 只构建终端组件
 
 `terminal/` 可以脱离 libssh2、LibVNCServer 单独构建，适合修改终端渲染时快速验证
@@ -165,6 +170,30 @@ QT_QPA_PLATFORM=offscreen ./build-terminal/term-demo --ptytest
 > 仓库中的 `ishell.pro` 是早期 qmake 工程，未同步终端组件、主题、VNC 独立窗口等新文件。
 > 当前以 CMake 构建为准。
 
+### 生成 .deb
+
+在 Ubuntu 22.04 / Debian 系发行版上执行：
+
+```bash
+./packaging/build-deb.sh
+```
+
+Qt 不在系统默认搜索路径时，用 `CMAKE_PREFIX_PATH` 指定：
+
+```bash
+CMAKE_PREFIX_PATH=/path/to/Qt/5.12.12/gcc_64 ./packaging/build-deb.sh
+```
+
+脚本会以 Release 模式构建、剥离调试符号，并把主程序、桌面入口、hicolor 图标和
+Debian 元数据打包到 `dist/ishell_<version>-1_<arch>.deb`。
+
+安装包是自包含的：脚本会把 Qt 运行库、Qt 插件（xcb / offscreen 平台、OpenGL 集成、
+SQLite 驱动、图片格式、输入法）、ICU、X11/xcb、字体、SQLite 和 `libvncclient` 等
+依赖全部复制到 `/usr/lib/ishell/lib` 与 `/usr/lib/ishell/plugins`。二进制通过
+`$ORIGIN/lib` 和 `qt.conf` 定位随包库与插件，解包到任意目录也能运行；运行时只依赖
+目标系统的 glibc、`libstdc++6` / `libgcc-s1` 和显卡驱动栈（`libgl1` / `libegl1`），
+不再需要安装 Qt 或 `libvncclient1`。因此 .deb 会比只装二进制时大（当前约 25 MB）。
+
 ## 使用指南
 
 ### 主窗口与页签
@@ -182,20 +211,23 @@ QT_QPA_PLATFORM=offscreen ./build-terminal/term-demo --ptytest
 
 资产保存在本地 SQLite 数据库中，可以按分组组织。
 
-- 侧边栏顶部提供 **新建组 / 备份恢复 / 刷新 / 隐藏** 快捷按钮，搜索框按名称、用户名、主机和 SSH 端口过滤。
-- **双击资源**默认打开 SSH；**右键资源**可以：
-  - `SSH连接` / `VNC连接`
+- 侧边栏顶部提供 **新建组 / 备份恢复 / 刷新 / 隐藏** 快捷按钮，搜索框按名称、用户名、主机、SSH 端口和串口设备过滤。
+- **双击资源**默认打开 SSH；如果主机留空且配置了串口，则直接打开串口。**右键资源**可以：
+  - `SSH连接` / `串口连接` / `VNC连接`
   - `RDP连接`（仅 Linux 菜单可见，默认构建下未启用）
   - `文件管理`（独立的 SFTP 文件管理页签）
   - `编辑`、`删除`、`复制`
 - **右键分组**可以新增连接、刷新、重命名、删除分组（连同分组内资源）；
   如果之前复制过资源，还可以把资源 `粘贴` 到该分组。
-- `设置 → 资产管理...` 打开独立窗口，提供带用户名、Host、SSH/VNC/RDP 端口的完整列视图，适合批量整理。
-- 编辑连接时可配置：
-  - 常规：名称、主机、SSH 端口（默认 22）
-  - SSH 认证：密码，或公钥/私钥文件 + 私钥口令
+- `设置 → 资产管理...` 打开独立窗口，提供带用户名、Host、SSH/VNC/RDP 端口和串口的完整列视图，适合批量整理。
+- 编辑连接时先在「常规」卡片里用 **类型** 下拉框选择要配置的协议，再填写对应参数：
+  - 常规：名称；类型；主机（在类型下方，仅 SSH / VNC / RDP 需要填写，选择串口时隐藏）
+  - SSH 认证：端口（默认 22）、密码，或公钥/私钥文件 + 私钥口令
   - VNC 认证：端口（默认 5900）、密码（用户名会保存，但当前认证只使用密码）
   - RDP 认证：端口（默认 3389）、用户名、密码
+  - 串口：设备（可自动扫描或手动输入）、波特率、数据位、校验位、停止位、流控
+
+> 同一条资产可以同时保存 SSH、VNC、RDP 和串口参数，互不影响；右键菜单按已配置的内容显示对应入口。
 
 #### 备份与恢复
 
@@ -228,6 +260,23 @@ QT_QPA_PLATFORM=offscreen ./build-terminal/term-demo --ptytest
   - 技术详情放在可复制的详情框中，不污染终端输出
   - 提供 `重试` 和 `关闭标签页`
 - 页签工具栏右侧显示 `用户名@主机:端口`，左侧是 **文件管理** 开关。
+
+### 串口会话
+
+- 在资产编辑对话框的「常规」卡片中把 **类型** 选为 **串口** 后配置，所有参数随资产保存在 SQLite 中，也包含在加密备份里：
+  - 串口设备：自动扫描当前可用设备，也可以手动输入，例如 `/dev/ttyUSB0`、`/dev/ttyACM0`、`COM3`
+  - 波特率：常用值下拉，可直接输入自定义值（默认 `115200`）
+  - 数据位：5 / 6 / 7 / 8（默认 8）
+  - 校验位：无 / 奇 / 偶 / 标记 / 空格（默认无）
+  - 停止位：1 / 1.5 / 2（默认 1）
+  - 流控：无 / 硬件 RTS/CTS / 软件 XON/XOFF（默认无）
+- 打开串口成功后终端直接收发原始字节，没有 SSH 那样的登录过程；`重连` 会关闭并重新打开设备。
+- 设备本身不回显输入时，可打开工具栏的 **本地回显**，把键入内容显示在终端上（每个会话单独设置）。
+- 打开失败、设备被拔出或权限变化时显示中文状态卡片，给出原因和排查建议：
+  - Linux 无权限：把当前用户加入 `dialout` 组（`sudo usermod -aG dialout $USER`）后重新登录
+  - 设备被占用：先关闭串口助手、ModemManager 等占用程序
+  - 设备名不存在：确认 USB 转串口已插好，设备名与 `ls /dev/ttyUSB* /dev/ttyACM*` 一致
+- 串口终端同样使用全局终端设置（字体、配色、回滚行数）。
 
 ### 文件管理
 
@@ -361,6 +410,7 @@ FreeRDP 并打开对应的编译开关。
 │   ├── ptyprocess.*                 # Unix forkpty + QSocketNotifier
 │   └── demo/                        # term-demo：演示、截图、自测、基准
 ├── localconsole.*                   # 本机命令行页签
+├── serialconsole.*                  # 串口会话页签（QSerialPort + TerminalWidget）
 ├── nativeconsole.*                  # SSH 会话页签（SSHClient + TerminalWidget）
 ├── sshclient.*                      # libssh2 SSH 会话线程
 ├── sftpclient.*                     # SFTP / SCP 工作线程
@@ -380,6 +430,7 @@ FreeRDP 并打开对应的编译开关。
 ├── db/                              # SQLite 连接、DAO
 ├── utils/aes.*                      # 备份文件加密
 ├── third_party/libvterm/            # 上游 0.3.3 裁剪版
+├── packaging/                       # .deb 打包脚本与桌面入口
 └── docs/screenshots/                # README 截图
 ```
 
@@ -433,8 +484,11 @@ QT_QPA_PLATFORM=offscreen ./build-terminal/term-demo --screenshot out.png
 1. 启动后应有本地终端；`Ctrl+Shift+T` 能开新终端；关掉最后一个页签后应自动补回本地终端。
 2. 新建分组和资源，检查搜索、重命名、复制/粘贴、删除和备份/恢复。
 3. 用密码和公私钥各连一次 SSH，检查状态卡片、窗口缩放后的 pty 尺寸和断线提示。
-4. 在 SSH 页签打开文件管理，上传/下载文件，切换 SFTP/SCP，检查进度、取消和重连后的路径。
-5. 打开 VNC，测试页签 → 独立窗口 → 全屏 → 停靠，确认连接不会重新握手，键盘和剪贴板正常。
+4. 新建一个串口资产，检查串口设备扫描/手动输入、各通信参数保存后重新打开仍保留；
+   用 USB 转串口或 `socat -d -d pty,raw,echo=0 pty,raw,echo=0` 创建虚拟串口，
+   验证收发数据、中文显示、本地回显、重连以及拔掉设备后的状态卡片。
+5. 在 SSH 页签打开文件管理，上传/下载文件，切换 SFTP/SCP，检查进度、取消和重连后的路径。
+6. 打开 VNC，测试页签 → 独立窗口 → 全屏 → 停靠，确认连接不会重新握手，键盘和剪贴板正常。
 
 主程序目前没有自动化 UI 测试；提交涉及界面的改动时，请附上截图或录屏。
 
@@ -446,6 +500,8 @@ QT_QPA_PLATFORM=offscreen ./build-terminal/term-demo --screenshot out.png
 - 备份格式已升级为 AES-256-GCM，旧版本写出的 `ishell_backup.data` 不再兼容；升级后请重新生成备份。
 - VNC 按经典密码方式配置，界面没有 TLS/VeNCrypt 选项；本地剪贴板不会发往远端；没有自动重连。
 - SCP 只支持单文件；目录不能递归上传/下载；传输中会禁用部分目录操作。
+- 串口暂不支持 XMODEM / YMODEM / ZMODEM 等文件传输协议、自动重连和断线自动重开；
+  设备重新插好后可点页签工具栏的 `重连`。串口没有 pty 尺寸，远端不会随窗口变化调整行列。
 - Windows 本地终端使用 `QProcess` 而不是 ConPTY，窗口尺寸变化不会传给 `cmd.exe`。
 - 终端暂不支持搜索、超链接（OSC 8）、sixel/kitty 图形协议；选区拖到边缘不会自动滚动。
 - 应用没有加载 Qt 翻译，部分标准按钮（如 `OK` / `Cancel`）会显示英文。
@@ -468,8 +524,12 @@ TLS、目录递归传输、终端搜索与会话恢复。
 
 ## 许可证
 
-本仓库目前没有附带 `LICENSE` 文件，项目自身的许可证尚未声明。对外分发或商用前请先与作者确认，
-不要默认其等同于某个开源许可证。
+本项目采用 [MIT License](LICENSE) 开源，Copyright (c) 2026 yangzhao_java。
+
+你可以自由使用、修改和分发本项目的代码，包括用于商业目的，但需要在副本或重要部分中保留
+版权声明和许可证声明。软件按“原样”提供，不附带任何明示或暗示的担保。
+
+第三方组件仍遵循各自的许可证，分发时请同时遵守[第三方组件](#第三方组件)中的条款。
 
 ## 参与贡献
 

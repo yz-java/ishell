@@ -10,6 +10,7 @@
 #include <QMessageBox>
 
 #include "apptheme.h"
+#include "appversion.h"
 #include "mainwindow.h"
 
 int main(int argc, char *argv[]) {
@@ -42,6 +43,7 @@ int main(int argc, char *argv[]) {
   // 统一 QSettings 的存储位置（终端设置、文件管理传输方式等）。
   QCoreApplication::setOrganizationName(QStringLiteral("ishell"));
   QCoreApplication::setApplicationName(QStringLiteral("ishell"));
+  QCoreApplication::setApplicationVersion(QStringLiteral(ISHELL_VERSION));
   setbuf(stdout, NULL);
   // Keep the main window on the heap: Qt keeps native window/backing-store
   // bookkeeping for top-level widgets, and a stack-allocated QMainWindow can
