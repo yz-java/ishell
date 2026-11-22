@@ -17,8 +17,8 @@ QPainter 负责绘制**。旧的 `QWebEngineView + xterm.js` 控制台（`WebCon
 ## 目录结构
 
 ```
-third_party/libvterm/   上游 0.3.3 源码裁剪版（只保留 src/ 与 include/）
 terminal/
+  libvterm/             上游 0.3.3 源码裁剪版（只保留 src/ 与 include/）
   termwidget.h/.cpp     TerminalWidget：输入 / 渲染 / 字形缓存 / IME / 回滚 / 选择 / 鼠标上报
   termpalette.h         xterm 256 色表与 VTermColor -> QColor 转换
   demo/main.cpp         term-demo：交互、截图、本地 pty、自检、渲染基准

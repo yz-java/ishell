@@ -95,20 +95,12 @@ void TransferPanel::initUi() {
   bodyLayout->setContentsMargins(12, 8, 12, 10);
   bodyLayout->setSpacing(8);
 
-  QHBoxLayout *progressLayout = new QHBoxLayout;
-  progressLayout->setSpacing(8);
+  // 进度条占满整行，百分比和速率都写在进度条文字里，不再单独占一行。
   progressBar = new QProgressBar(body);
   progressBar->setTextVisible(true);
   progressBar->setFormat(QStringLiteral("%p%"));
   progressBar->setFixedHeight(16);
-  progressLayout->addWidget(progressBar, 1);
-
-  speedLabel = new QLabel(body);
-  speedLabel->setObjectName(QStringLiteral("transferSpeedLabel"));
-  speedLabel->setMinimumWidth(96);
-  speedLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-  progressLayout->addWidget(speedLabel);
-  bodyLayout->addLayout(progressLayout);
+  bodyLayout->addWidget(progressBar);
 
   QHBoxLayout *actionLayout = new QHBoxLayout;
   actionLayout->setSpacing(8);
@@ -253,28 +245,43 @@ void TransferPanel::clearRows() {
   updateSummary();
 }
 
+void TransferPanel::updateBarText() {
+  QString text = progressText;
+  if (!speedText.isEmpty()) {
+    if (!text.isEmpty()) {
+      text += QStringLiteral("  ·  ");
+    }
+    text += speedText;
+  }
+  progressBar->setFormat(text);
+}
+
 void TransferPanel::setOverallProgress(qint64 doneSize, qint64 totalSize) {
   if (totalSize <= 0) {
     progressBar->setValue(0);
-    progressBar->setFormat(QStringLiteral("%p%"));
+    progressText = QStringLiteral("%p%");
+    updateBarText();
     return;
   }
   const int percent =
       int(qMin(100.0, double(doneSize) * 100.0 / double(totalSize)));
   progressBar->setValue(percent);
-  progressBar->setFormat(QStringLiteral("%1%  (%2 / %3)")
-                             .arg(percent)
-                             .arg(formatFileSize(doneSize),
-                                  formatFileSize(totalSize)));
+  progressText = QStringLiteral("%1%  (%2 / %3)")
+                     .arg(percent)
+                     .arg(formatFileSize(doneSize),
+                          formatFileSize(totalSize));
+  updateBarText();
 }
 
 void TransferPanel::setSpeed(qint64 bytesPerSecond, bool known, bool upload) {
   if (!known) {
-    speedLabel->setText(upload ? tr("↑ 计算中…") : tr("↓ 计算中…"));
+    speedText = upload ? tr("↑ 计算中…") : tr("↓ 计算中…");
+    updateBarText();
     return;
   }
   const QString arrow = upload ? QStringLiteral("↑") : QStringLiteral("↓");
-  speedLabel->setText(tr("%1 %2").arg(arrow, formatSpeed(bytesPerSecond)));
+  speedText = tr("%1 %2").arg(arrow, formatSpeed(bytesPerSecond));
+  updateBarText();
 }
 
 void TransferPanel::setTransferring(bool transferring) {
@@ -291,7 +298,10 @@ void TransferPanel::setStartEnabled(bool enabled) {
   updateButtons();
 }
 
-void TransferPanel::clearSpeed() { speedLabel->clear(); }
+void TransferPanel::clearSpeed() {
+  speedText.clear();
+  updateBarText();
+}
 
 void TransferPanel::setCancelPending(bool pending) {
   cancelPending = pending;

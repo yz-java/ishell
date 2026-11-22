@@ -16,11 +16,11 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   set(CMAKE_CXX_STANDARD_REQUIRED ON)
   find_package(Qt5 COMPONENTS Widgets REQUIRED)
   set(QT_VERSION_MAJOR 5)
-  add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../third_party/libvterm
+  add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/libvterm
                    ${CMAKE_CURRENT_BINARY_DIR}/libvterm)
 else()
   if(NOT TARGET vterm_static)
-    add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../third_party/libvterm
+    add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/libvterm
                      ${CMAKE_CURRENT_BINARY_DIR}/libvterm)
   endif()
   if(NOT DEFINED QT_VERSION_MAJOR)

@@ -1,11 +1,18 @@
 #include "connecteditui.h"
 
+#include <QAction>
 #include <QComboBox>
 #include <QFileDialog>
+#include <QFrame>
+#include <QGridLayout>
 #include <QIntValidator>
+#include <QLabel>
+#include <QLayout>
+#include <QLineEdit>
 #include <QList>
 #include <QSerialPortInfo>
 #include <QSignalBlocker>
+#include <QTabBar>
 #include <QSizePolicy>
 
 #include "apptheme.h"
@@ -14,6 +21,31 @@
 #include "components/messagedialog.h"
 
 namespace {
+
+// 密码框默认显示星号，右侧的睁眼/闭眼图标用来切换明文。
+void setupPasswordToggle(QLineEdit *edit) {
+  if (!edit) {
+    return;
+  }
+  edit->setEchoMode(QLineEdit::Password);
+  QAction *toggle = edit->addAction(QIcon(QStringLiteral(":/icons/eye.png")),
+                                    QLineEdit::TrailingPosition);
+  if (!toggle) {
+    return;
+  }
+  toggle->setCheckable(true);
+  toggle->setToolTip(QObject::tr("显示密码"));
+  QObject::connect(toggle, &QAction::toggled, edit,
+                   [edit, toggle](bool visible) {
+                     edit->setEchoMode(visible ? QLineEdit::Normal
+                                               : QLineEdit::Password);
+                     toggle->setIcon(QIcon(
+                         visible ? QStringLiteral(":/icons/eye-off.png")
+                                 : QStringLiteral(":/icons/eye.png")));
+                     toggle->setToolTip(visible ? QObject::tr("隐藏密码")
+                                                : QObject::tr("显示密码"));
+                   });
+}
 
 void selectComboValue(QComboBox *combo, int value, bool numericText) {
   const int index = combo->findData(value);
@@ -62,16 +94,43 @@ int findPortIndex(const QComboBox *combo, const QString &value) {
   return -1;
 }
 
+void setLayoutWidgetsVisible(QLayout *layout, bool visible) {
+  if (!layout) {
+    return;
+  }
+  for (int i = 0; i < layout->count(); ++i) {
+    QLayoutItem *item = layout->itemAt(i);
+    if (QWidget *widget = item->widget()) {
+      widget->setVisible(visible);
+    } else if (QLayout *child = item->layout()) {
+      setLayoutWidgetsVisible(child, visible);
+    }
+  }
+}
+
 }  // namespace
 
 ConnectEditUI::ConnectEditUI(QWidget *parent, QString title)
-    : QDialog(parent), ui(new Ui::ConnectEditUI) {
-  ui->setupUi(this);
+    : AppDialog(parent), ui(new Ui::ConnectEditUI) {
+  QWidget *content = new QWidget;
+  ui->setupUi(content);
+  // 内容区底部按钮上方也加一条分割线，和标题栏保持一致。
+  QFrame *footerSeparator = new QFrame(content);
+  footerSeparator->setObjectName(QStringLiteral("appDialogFooterSeparator"));
+  footerSeparator->setFixedHeight(1);
+  ui->dialogLayout->insertWidget(ui->dialogLayout->count() - 1,
+                                 footerSeparator);
+  setContentWidget(content);
+  // ui->setupUi(content) 里的 connectSlotsByName 作用在内容控件上，
+  // 找不到 ConnectEditUI 自己的 on_* 槽；内容挂到 AppDialog 后再按对话框
+  // 重新做一次自动连接，否则保存/取消、选择密钥等按钮都不会响应。
+  QMetaObject::connectSlotsByName(this);
+  setTitleText(title);
+  setupPasswordToggle(ui->password);
+  setupPasswordToggle(ui->passPhrase);
+  setupPasswordToggle(ui->vncPassword);
+  setupPasswordToggle(ui->rdpPassword);
   setAttribute(Qt::WA_DeleteOnClose);
-  setWindowTitle(title);
-  setWindowFlags(windowFlags() &
-                 ~Qt::WindowMaximizeButtonHint); // 禁止最大化按钮
-  setFixedSize(this->width(), this->height());
   ui->save->setIcon(QIcon(":/icons/save.png"));
   ui->cancel->setIcon(QIcon(":/icons/cancel.png"));
   ui->save->setDefault(true);
@@ -83,31 +142,52 @@ ConnectEditUI::ConnectEditUI(QWidget *parent, QString title)
   ui->serialRefreshButton->setAutoDefault(false);
   setupConnectTypes();
   setupSerialOptions();
+  alignFormLabelColumns();
   refreshSerialPorts();
   refreshPage();
 }
 
 void ConnectEditUI::setupConnectTypes() {
-  // 用下拉列表代替原来的四个页签，选中项通过 QStackedWidget 切换内容。
+  // 用页签切换 SSH / VNC / RDP / 串口；协议字段直接放在对话框布局里，
+  // 不再套 QStackedWidget 页面，切换时只显示当前协议的字段。
   const char *const kTypes[] = {"SSH 认证", "VNC 认证", "RDP 认证", "串口"};
   for (const char *type : kTypes) {
-    ui->connectType->addItem(QString::fromUtf8(type));
+    ui->connectTypeTabs->addTab(QString::fromUtf8(type));
   }
-  ui->connectType->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-  ui->connectionStack->setSizePolicy(QSizePolicy::Preferred,
-                                     QSizePolicy::Expanding);
-  connect(ui->connectType,
-          QOverload<int>::of(&QComboBox::currentIndexChanged), this,
-          &ConnectEditUI::on_connectType_currentIndexChanged);
-  ui->connectType->setCurrentIndex(0);
-  ui->connectionStack->setCurrentIndex(0);
-  updateHostFieldVisibility(0);
+  ui->connectTypeTabs->setExpanding(true);
+  ui->connectTypeTabs->setDrawBase(false);
+  ui->dialogLayout->setSpacing(6);
+  ui->nameLayout->setContentsMargins(0, 0, 0, 0);
+  ui->generalLayout->setContentsMargins(0, 0, 0, 0);
+  QLayout *const protocolLayouts[] = {ui->sshLayout, ui->vncLayout,
+                                      ui->rdpLayout, ui->serialGridLayout};
+  for (QLayout *layout : protocolLayouts) {
+    layout->setContentsMargins(0, 0, 0, 0);
+  }
+  connect(ui->connectTypeTabs, &QTabBar::currentChanged, this,
+          &ConnectEditUI::onConnectTypeChanged);
+  ui->connectTypeTabs->setCurrentIndex(0);
+  showProtocolContent(0);
 }
 
-void ConnectEditUI::on_connectType_currentIndexChanged(int index) {
-  if (index >= 0 && index < ui->connectionStack->count()) {
-    ui->connectionStack->setCurrentIndex(index);
-    updateHostFieldVisibility(index);
+void ConnectEditUI::onConnectTypeChanged(int index) {
+  if (index >= 0 && index < 4) {
+    showProtocolContent(index);
+  }
+}
+
+void ConnectEditUI::showProtocolContent(int index) {
+  if (index < 0 || index > 3) {
+    return;
+  }
+  setLayoutWidgetsVisible(ui->sshLayout, index == 0);
+  setLayoutWidgetsVisible(ui->vncLayout, index == 1);
+  setLayoutWidgetsVisible(ui->rdpLayout, index == 2);
+  setLayoutWidgetsVisible(ui->serialGridLayout, index == 3);
+  updateHostFieldVisibility(index);
+  adjustSize();
+  if (isVisible()) {
+    centerOnParent();
   }
 }
 
@@ -168,6 +248,42 @@ void ConnectEditUI::setupSerialOptions() {
                       {"软件 (XON/XOFF)", 2}};
   for (const auto &item : kFlowControl) {
     ui->serialFlowControl->addItem(QString::fromUtf8(item.text), item.value);
+  }
+}
+
+void ConnectEditUI::alignFormLabelColumns() {
+  // 名称、主机和各协议字段分别放在不同的 QGridLayout 里，每个网格的列宽
+  // 独立计算：SSH 页的“认证方式：/私钥密码：”比“主机：”宽，会把该页的
+  // 输入框整体右移，看上去主机输入框比下面的更宽。统一首列宽度后，所有行
+  // 的输入框左右边界都会落在同一条线上。
+  const QList<QGridLayout *> formLayouts = {
+      ui->nameLayout, ui->generalLayout, ui->sshLayout, ui->vncLayout,
+      ui->rdpLayout, ui->serialGridLayout};
+
+  int labelColumnWidth = 0;
+  for (QGridLayout *layout : formLayouts) {
+    for (int i = 0; i < layout->count(); ++i) {
+      QLabel *label = qobject_cast<QLabel *>(layout->itemAt(i)->widget());
+      if (!label) {
+        continue;
+      }
+      int row = 0;
+      int column = 0;
+      int rowSpan = 1;
+      int columnSpan = 1;
+      layout->getItemPosition(i, &row, &column, &rowSpan, &columnSpan);
+      if (column != 0 || columnSpan != 1) {
+        continue;  // 跨列的提示文字不参与对齐。
+      }
+      label->ensurePolished();
+      labelColumnWidth = qMax(labelColumnWidth, label->sizeHint().width());
+    }
+  }
+  if (labelColumnWidth <= 0) {
+    return;
+  }
+  for (QGridLayout *layout : formLayouts) {
+    layout->setColumnMinimumWidth(0, labelColumnWidth);
   }
 }
 
@@ -253,9 +369,8 @@ void ConnectEditUI::refreshPage() {
       !info.serialPortName.trimmed().isEmpty()) {
     typeIndex = 3;
   }
-  ui->connectType->setCurrentIndex(typeIndex);
-  ui->connectionStack->setCurrentIndex(typeIndex);
-  updateHostFieldVisibility(typeIndex);
+  ui->connectTypeTabs->setCurrentIndex(typeIndex);
+  showProtocolContent(typeIndex);
 }
 
 ConnectEditUI::~ConnectEditUI() { delete ui; }
@@ -326,16 +441,24 @@ void ConnectEditUI::on_save_clicked() {
     bool result = ConnectDao::GetInstance()->addConnectInfo(&info);
     if (result) {
       emit addSuccess(info);
-      MessageDialog::success(this, "提示", "资源添加成功");
+      showSuccessAndClose("资源添加成功");
     }
   } else {
     bool result = ConnectDao::GetInstance()->updateConnectById(info);
     if (result) {
       emit updateSuccess(info);
-      MessageDialog::success(this, "提示", "资源更新成功");
-      this->close();
+      showSuccessAndClose("资源更新成功");
     }
   }
+}
+
+void ConnectEditUI::showSuccessAndClose(const QString &text) {
+  // 先收起编辑窗口，再以它所属的窗口为父显示提示：成功提示不应该压在一个
+  // 已经完成保存的编辑窗口上，否则看起来像编辑窗口没有退出。
+  QWidget *owner = parentWidget();
+  hide();
+  MessageDialog::success(owner, "提示", text);
+  this->close();
 }
 
 void ConnectEditUI::setConnectInfo(ConnectInfo info) {

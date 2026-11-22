@@ -465,6 +465,46 @@ QToolButton#sidebarIconButton:pressed {
     background-color: #dbeafe;
 }
 
+/* 资产/分组操作栏：选中后直接点按钮，不强制右键 */
+QWidget#assetActionBar {
+    background: transparent;
+}
+
+QToolButton#assetActionButton {
+    background-color: transparent;
+    color: #334155;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    padding: 2px 6px;
+}
+
+QToolButton#assetActionButton:hover:enabled {
+    background-color: #eff6ff;
+    border-color: #bfdbfe;
+    color: #1d4ed8;
+}
+
+QToolButton#assetActionButton:pressed:enabled {
+    background-color: #dbeafe;
+}
+
+QToolButton#assetActionButton:disabled {
+    color: #94a3b8;
+}
+
+QToolButton#assetActionButton[danger="true"]:enabled {
+    color: #b91c1c;
+}
+
+QToolButton#assetActionButton[danger="true"]:hover:enabled {
+    background-color: #fef2f2;
+    border-color: #fecaca;
+}
+
+QToolButton#assetActionButton[danger="true"]:pressed:enabled {
+    background-color: #fee2e2;
+}
+
 /* 侧边栏分组行右侧的“新增连接”按钮 */
 QWidget#assetGroupActionHost {
     background: transparent;
@@ -592,11 +632,6 @@ QLabel#transferPanelSummary {
     font-size: 12px;
 }
 
-QLabel#transferSpeedLabel {
-    color: #475569;
-    font-size: 12px;
-}
-
 QToolButton#transferPanelCollapseButton {
     background-color: transparent;
     border: 1px solid transparent;
@@ -673,4 +708,47 @@ QToolButton#messageDialogCloseButton:hover {
 
 QToolButton#messageDialogCloseButton:pressed {
     background-color: #fecaca;
+}
+
+/* ---------- Unified app dialog ---------- */
+
+QDialog#appDialog {
+    background-color: transparent;
+}
+
+QFrame#appDialogCard {
+    background-color: #ffffff;
+    border: 1px solid #cbd5e1;
+    border-radius: 12px;
+}
+
+QLabel#appDialogTitle {
+    color: #0f172a;
+}
+
+QWidget#appDialogHeader,
+QWidget#appDialogContent,
+QWidget#appDialogFooter {
+    background: transparent;
+}
+
+QToolButton#appDialogCloseButton {
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-radius: 6px;
+}
+
+QToolButton#appDialogCloseButton:hover {
+    background-color: #fee2e2;
+    border-color: #fecaca;
+}
+
+QToolButton#appDialogCloseButton:pressed {
+    background-color: #fecaca;
+}
+
+QFrame#appDialogHeaderSeparator,
+QFrame#appDialogFooterSeparator {
+    background-color: #e2e8f0;
+    border: none;
 }

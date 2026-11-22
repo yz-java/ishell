@@ -1,18 +1,20 @@
 #include "messagedialog.h"
 
 #include <QFont>
+#include <QFontMetrics>
 #include <QFrame>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QList>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPalette>
 #include <QPushButton>
-#include <QScreen>
 #include <QRegion>
 #include <QResizeEvent>
+#include <QScreen>
 #include <QShowEvent>
 #include <QStyle>
 #include <QTextBrowser>
@@ -34,14 +36,20 @@
 
 namespace {
 
-const int kCardWidth = 460;
-const int kCardRadius = 12;
+// 弹窗宽度按内容在上下限之间自适应：短提示不再被固定宽度拉出大片空白，
+// 长文本仍然在最大宽度内换行。
+const int kCardMinWidth = 340;
+const int kCardMaxWidth = 460;
 const int kBodyMargin = 22;
-const int kBodyWidth = kCardWidth - kBodyMargin * 2;
+const int kMaxBodyWidth = kCardMaxWidth - kBodyMargin * 2;
+const int kCardRadius = 12;
 const int kMinBodyHeight = 18;
 // 正文滚动条的宽度（QSS 里 8px）加上少量余量，长文本时预留。
 const int kScrollBarSpace = 12;
 const int kIconSize = 36;
+const int kHeaderSpacing = 12;
+const int kCloseButtonSize = 26;
+const int kFooterSpacing = 10;
 
 // 有合成器时使用透明窗口，让圆角边缘由 QSS 做抗锯齿；
 // 没有合成器的 X11 只能退回窗口蒙版（边缘是硬裁剪的）。
@@ -84,24 +92,24 @@ QPixmap makeMessageIcon(MessageDialog::Icon type, int size,
   QColor background;
   QColor foreground;
   switch (type) {
-    case MessageDialog::Icon::Success:
-      background = QColor(0xdc, 0xfc, 0xe7);
-      foreground = QColor(0x16, 0xa3, 0x4a);
-      break;
-    case MessageDialog::Icon::Warning:
-      background = QColor(0xfe, 0xf3, 0xc7);
-      foreground = QColor(0xd9, 0x77, 0x06);
-      break;
-    case MessageDialog::Icon::Critical:
-      background = QColor(0xfe, 0xe2, 0xe2);
-      foreground = QColor(0xdc, 0x26, 0x26);
-      break;
-    case MessageDialog::Icon::Question:
-    case MessageDialog::Icon::Information:
-    default:
-      background = QColor(0xdb, 0xea, 0xfe);
-      foreground = QColor(0x25, 0x63, 0xeb);
-      break;
+  case MessageDialog::Icon::Success:
+    background = QColor(0xdc, 0xfc, 0xe7);
+    foreground = QColor(0x16, 0xa3, 0x4a);
+    break;
+  case MessageDialog::Icon::Warning:
+    background = QColor(0xfe, 0xf3, 0xc7);
+    foreground = QColor(0xd9, 0x77, 0x06);
+    break;
+  case MessageDialog::Icon::Critical:
+    background = QColor(0xfe, 0xe2, 0xe2);
+    foreground = QColor(0xdc, 0x26, 0x26);
+    break;
+  case MessageDialog::Icon::Question:
+  case MessageDialog::Icon::Information:
+  default:
+    background = QColor(0xdb, 0xea, 0xfe);
+    foreground = QColor(0x25, 0x63, 0xeb);
+    break;
   }
 
   const QRectF circle(1.5, 1.5, size - 3.0, size - 3.0);
@@ -110,47 +118,47 @@ QPixmap makeMessageIcon(MessageDialog::Icon type, int size,
   painter.drawEllipse(circle);
 
   const QPointF center = circle.center();
-  painter.setPen(QPen(foreground, 2.2, Qt::SolidLine, Qt::RoundCap,
-                      Qt::RoundJoin));
+  painter.setPen(
+      QPen(foreground, 2.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
   painter.setBrush(Qt::NoBrush);
 
   switch (type) {
-    case MessageDialog::Icon::Success: {
-      QPainterPath path;
-      path.moveTo(center.x() - 6.0, center.y());
-      path.lineTo(center.x() - 1.5, center.y() + 4.5);
-      path.lineTo(center.x() + 6.5, center.y() - 4.5);
-      painter.drawPath(path);
-      break;
-    }
-    case MessageDialog::Icon::Warning:
-    case MessageDialog::Icon::Critical: {
-      painter.drawLine(QPointF(center.x(), center.y() - 7.0),
-                       QPointF(center.x(), center.y() + 2.0));
-      painter.setPen(Qt::NoPen);
-      painter.setBrush(foreground);
-      painter.drawEllipse(QPointF(center.x(), center.y() + 7.0), 1.5, 1.5);
-      break;
-    }
-    case MessageDialog::Icon::Question: {
-      QFont font = painter.font();
-      font.setBold(true);
-      font.setPixelSize(qRound(size * 0.52));
-      painter.setFont(font);
-      painter.setPen(foreground);
-      painter.drawText(circle, Qt::AlignCenter, QStringLiteral("?"));
-      break;
-    }
-    case MessageDialog::Icon::Information:
-    default: {
-      painter.setPen(Qt::NoPen);
-      painter.setBrush(foreground);
-      painter.drawEllipse(QPointF(center.x(), center.y() - 6.5), 1.5, 1.5);
-      painter.setPen(QPen(foreground, 2.2, Qt::SolidLine, Qt::RoundCap));
-      painter.drawLine(QPointF(center.x(), center.y() - 2.0),
-                       QPointF(center.x(), center.y() + 7.0));
-      break;
-    }
+  case MessageDialog::Icon::Success: {
+    QPainterPath path;
+    path.moveTo(center.x() - 6.0, center.y());
+    path.lineTo(center.x() - 1.5, center.y() + 4.5);
+    path.lineTo(center.x() + 6.5, center.y() - 4.5);
+    painter.drawPath(path);
+    break;
+  }
+  case MessageDialog::Icon::Warning:
+  case MessageDialog::Icon::Critical: {
+    painter.drawLine(QPointF(center.x(), center.y() - 7.0),
+                     QPointF(center.x(), center.y() + 2.0));
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(foreground);
+    painter.drawEllipse(QPointF(center.x(), center.y() + 7.0), 1.5, 1.5);
+    break;
+  }
+  case MessageDialog::Icon::Question: {
+    QFont font = painter.font();
+    font.setBold(true);
+    font.setPixelSize(qRound(size * 0.52));
+    painter.setFont(font);
+    painter.setPen(foreground);
+    painter.drawText(circle, Qt::AlignCenter, QStringLiteral("?"));
+    break;
+  }
+  case MessageDialog::Icon::Information:
+  default: {
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(foreground);
+    painter.drawEllipse(QPointF(center.x(), center.y() - 6.5), 1.5, 1.5);
+    painter.setPen(QPen(foreground, 2.2, Qt::SolidLine, Qt::RoundCap));
+    painter.drawLine(QPointF(center.x(), center.y() - 2.0),
+                     QPointF(center.x(), center.y() + 7.0));
+    break;
+  }
   }
 
   painter.end();
@@ -158,7 +166,7 @@ QPixmap makeMessageIcon(MessageDialog::Icon type, int size,
   return pixmap;
 }
 
-}  // namespace
+} // namespace
 
 MessageDialog::MessageDialog(QWidget *parent) : QDialog(parent) {
   initUi();
@@ -180,7 +188,7 @@ void MessageDialog::initUi() {
   }
   setModal(true);
   setWindowModality(parentWidget() ? Qt::WindowModal : Qt::ApplicationModal);
-  setFixedWidth(kCardWidth);
+  setFixedWidth(kCardMinWidth);
 
   // 弹窗本身就是卡片：不再保留透明/浅色外边距，避免在深色背景上出现白边。
   QVBoxLayout *outerLayout = new QVBoxLayout(this);
@@ -200,7 +208,7 @@ void MessageDialog::initUi() {
   header->installEventFilter(this);
   QHBoxLayout *headerLayout = new QHBoxLayout(header);
   headerLayout->setContentsMargins(kBodyMargin, 18, 14, 8);
-  headerLayout->setSpacing(12);
+  headerLayout->setSpacing(kHeaderSpacing);
 
   iconLabel = new QLabel(header);
   iconLabel->setFixedSize(kIconSize, kIconSize);
@@ -227,7 +235,7 @@ void MessageDialog::initUi() {
   closeButton->setAutoRaise(true);
   closeButton->setCursor(Qt::PointingHandCursor);
   closeButton->setToolTip(tr("关闭"));
-  closeButton->setFixedSize(26, 26);
+  closeButton->setFixedSize(kCloseButtonSize, kCloseButtonSize);
   connect(closeButton, &QToolButton::clicked, this, [this]() { reject(); });
   headerLayout->addWidget(closeButton, 0, Qt::AlignVCenter);
 
@@ -247,7 +255,7 @@ void MessageDialog::initUi() {
   body->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
   body->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
   body->setFocusPolicy(Qt::ClickFocus);
-  body->setFixedWidth(kBodyWidth);
+  body->setFixedWidth(kMaxBodyWidth);
   QTextOption textOption = body->document()->defaultTextOption();
   textOption.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
   body->document()->setDefaultTextOption(textOption);
@@ -271,8 +279,8 @@ void MessageDialog::initUi() {
 
   QWidget *footer = new QWidget(card);
   QHBoxLayout *footerLayout = new QHBoxLayout(footer);
-  footerLayout->setContentsMargins(kBodyMargin, 14, kBodyMargin, 18);
-  footerLayout->setSpacing(10);
+  footerLayout->setContentsMargins(kBodyMargin, 6, kBodyMargin, 6);
+  footerLayout->setSpacing(kFooterSpacing);
   footerLayout->addStretch(1);
 
   cancelButton = new QPushButton(tr("取消"), footer);
@@ -304,13 +312,13 @@ void MessageDialog::setIcon(Icon icon) {
     iconLabel->setPixmap(pixmap);
     iconLabel->show();
   }
-  adjustSize();
+  updateBodyHeight();
 }
 
 void MessageDialog::setTitleText(const QString &title) {
   titleLabel->setText(title);
   setWindowTitle(title.isEmpty() ? tr("提示") : title);
-  adjustSize();
+  updateBodyHeight();
 }
 
 void MessageDialog::setText(const QString &text) {
@@ -331,13 +339,13 @@ void MessageDialog::setDefaultButton(StandardButton button) {
 void MessageDialog::setConfirmButtonText(const QString &text) {
   customConfirmText = true;
   confirmButton->setText(text);
-  adjustSize();
+  updateBodyHeight();
 }
 
 void MessageDialog::setCancelButtonText(const QString &text) {
   customCancelText = true;
   cancelButton->setText(text);
-  adjustSize();
+  updateBodyHeight();
 }
 
 void MessageDialog::setConfirmDestructive(bool destructive) {
@@ -370,14 +378,14 @@ void MessageDialog::updateButtons() {
   cancelButton->setAutoDefault(cancelDefault);
 
   applyConfirmStyle();
-  adjustSize();
+  updateBodyHeight();
 }
 
 int MessageDialog::maxBodyHeight() const {
   QScreen *currentScreen = nullptr;
   if (QWidget *anchor = parentWidget()) {
-    currentScreen = QGuiApplication::screenAt(
-        anchor->mapToGlobal(anchor->rect().center()));
+    currentScreen =
+        QGuiApplication::screenAt(anchor->mapToGlobal(anchor->rect().center()));
   }
   if (!currentScreen) {
     currentScreen = QGuiApplication::primaryScreen();
@@ -388,19 +396,61 @@ int MessageDialog::maxBodyHeight() const {
   return qBound(120, screenHeight - 250, 520);
 }
 
+int MessageDialog::updateContentWidth() {
+  // 让文档按不换行状态排版，用 idealWidth 取最长一行的实际宽度；
+  // 字体度量和文本布局的取整方式不同，直接用文档测量可避免一行被挤成两行。
+  QTextDocument *document = body->document();
+  document->setTextWidth(-1);
+  int textWidth = 0;
+  if (!body->toPlainText().isEmpty()) {
+    textWidth = qCeil(document->idealWidth()) + 2;
+  }
+
+  // 标题行：左右边距 + 图标 + 间距 + 标题 + 间距 + 关闭按钮。
+  int headerWidth = kBodyMargin + 14 + kHeaderSpacing + kCloseButtonSize;
+  if (!iconLabel->isHidden()) {
+    headerWidth += kIconSize + kHeaderSpacing;
+  }
+  headerWidth +=
+      QFontMetrics(titleLabel->font()).boundingRect(titleLabel->text()).width();
+
+  // 底部：只统计当前可见的按钮。
+  int footerWidth = kBodyMargin * 2;
+  bool hasButton = false;
+  const QList<QPushButton *> footerButtons = {cancelButton, confirmButton};
+  for (QPushButton *button : footerButtons) {
+    if (button->isHidden()) {
+      continue;
+    }
+    if (hasButton) {
+      footerWidth += kFooterSpacing;
+    }
+    footerWidth += qMax(button->minimumWidth(), button->sizeHint().width());
+    hasButton = true;
+  }
+
+  const int neededWidth =
+      qMax(textWidth + kBodyMargin * 2, qMax(headerWidth, footerWidth));
+  const int cardWidth = qBound(kCardMinWidth, neededWidth, kCardMaxWidth);
+  const int bodyWidth = cardWidth - kBodyMargin * 2;
+  setFixedWidth(cardWidth);
+  body->setFixedWidth(bodyWidth);
+  return bodyWidth;
+}
+
 void MessageDialog::updateBodyHeight() {
-  body->setFixedWidth(kBodyWidth);
+  const int bodyWidth = updateContentWidth();
   body->document()->setDocumentMargin(0);
 
   // 正文宽度固定，先按完整宽度测量；超过屏幕可用高度时再给滚动条让出宽度。
   body->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-  body->document()->setTextWidth(kBodyWidth);
+  body->document()->setTextWidth(bodyWidth);
   int height = qCeil(body->document()->size().height()) + 2;
   const int limit = maxBodyHeight();
 
   if (height > limit) {
     body->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
-    body->document()->setTextWidth(kBodyWidth - kScrollBarSpace);
+    body->document()->setTextWidth(bodyWidth - kScrollBarSpace);
     const int wrappedHeight = qCeil(body->document()->size().height()) + 2;
     if (wrappedHeight <= limit) {
       // 让出滚动条宽度后反而能完整显示，就不需要滚动条。
@@ -463,6 +513,10 @@ void MessageDialog::showEvent(QShowEvent *event) {
 
     QRect anchorRect;
     if (QWidget *anchor = parentWidget()) {
+      QWidget *window = anchor->window();
+      if (window && window != this) {
+        anchor = window;
+      }
       anchorRect = QRect(anchor->mapToGlobal(QPoint(0, 0)), anchor->size());
     } else if (QScreen *screen = QGuiApplication::primaryScreen()) {
       anchorRect = screen->availableGeometry();
@@ -538,9 +592,10 @@ bool MessageDialog::eventFilter(QObject *watched, QEvent *event) {
   return QDialog::eventFilter(watched, event);
 }
 
-MessageDialog::StandardButton MessageDialog::showMessage(
-    QWidget *parent, Icon icon, const QString &title, const QString &text,
-    int buttons, StandardButton defaultButton) {
+MessageDialog::StandardButton
+MessageDialog::showMessage(QWidget *parent, Icon icon, const QString &title,
+                           const QString &text, int buttons,
+                           StandardButton defaultButton) {
   MessageDialog dialog(parent);
   dialog.setIcon(icon);
   dialog.setTitleText(title);
@@ -551,37 +606,42 @@ MessageDialog::StandardButton MessageDialog::showMessage(
   return dialog.clickedButton();
 }
 
-MessageDialog::StandardButton MessageDialog::information(
-    QWidget *parent, const QString &title, const QString &text, int buttons,
-    StandardButton defaultButton) {
+MessageDialog::StandardButton
+MessageDialog::information(QWidget *parent, const QString &title,
+                           const QString &text, int buttons,
+                           StandardButton defaultButton) {
   return showMessage(parent, Icon::Information, title, text, buttons,
                      defaultButton);
 }
 
-MessageDialog::StandardButton MessageDialog::success(
-    QWidget *parent, const QString &title, const QString &text, int buttons,
-    StandardButton defaultButton) {
+MessageDialog::StandardButton
+MessageDialog::success(QWidget *parent, const QString &title,
+                       const QString &text, int buttons,
+                       StandardButton defaultButton) {
   return showMessage(parent, Icon::Success, title, text, buttons,
                      defaultButton);
 }
 
-MessageDialog::StandardButton MessageDialog::warning(
-    QWidget *parent, const QString &title, const QString &text, int buttons,
-    StandardButton defaultButton) {
+MessageDialog::StandardButton
+MessageDialog::warning(QWidget *parent, const QString &title,
+                       const QString &text, int buttons,
+                       StandardButton defaultButton) {
   return showMessage(parent, Icon::Warning, title, text, buttons,
                      defaultButton);
 }
 
-MessageDialog::StandardButton MessageDialog::critical(
-    QWidget *parent, const QString &title, const QString &text, int buttons,
-    StandardButton defaultButton) {
+MessageDialog::StandardButton
+MessageDialog::critical(QWidget *parent, const QString &title,
+                        const QString &text, int buttons,
+                        StandardButton defaultButton) {
   return showMessage(parent, Icon::Critical, title, text, buttons,
                      defaultButton);
 }
 
-MessageDialog::StandardButton MessageDialog::question(
-    QWidget *parent, const QString &title, const QString &text, int buttons,
-    StandardButton defaultButton) {
+MessageDialog::StandardButton
+MessageDialog::question(QWidget *parent, const QString &title,
+                        const QString &text, int buttons,
+                        StandardButton defaultButton) {
   return showMessage(parent, Icon::Question, title, text, buttons,
                      defaultButton);
 }

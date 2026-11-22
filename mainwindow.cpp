@@ -149,7 +149,7 @@ void MainWindow::initUI() {
     sidebarToggleButton_ = new QToolButton(toggleHost);
     sidebarToggleButton_->setObjectName(QStringLiteral("sidebarToggleButton"));
     sidebarToggleButton_->setAutoRaise(true);
-    sidebarToggleButton_->setIconSize(QSize(24, 24));
+    sidebarToggleButton_->setIconSize(QSize(18, 18));
     sidebarToggleButton_->setFixedSize(34, 34);
     sidebarToggleButton_->setCursor(Qt::PointingHandCursor);
 

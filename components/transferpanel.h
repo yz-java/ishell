@@ -75,6 +75,8 @@ class TransferPanel : public QWidget {
  private:
   void initUi();
   void updateButtons();
+  // 进度百分比和速率合并到进度条文字里，避免另起一行占空间。
+  void updateBarText();
   // 标题栏右侧的摘要，例如“3 个任务 · 进行中 1 · 完成 2”。
   void updateSummary();
   int panelHeight() const;
@@ -85,7 +87,6 @@ class TransferPanel : public QWidget {
   QLabel *summaryLabel = nullptr;
   QToolButton *collapseButton = nullptr;
   QProgressBar *progressBar = nullptr;
-  QLabel *speedLabel = nullptr;
   QTreeWidget *list = nullptr;
   QPushButton *addButton = nullptr;
   QPushButton *startButton = nullptr;
@@ -94,6 +95,8 @@ class TransferPanel : public QWidget {
 
   QPropertyAnimation *heightAnimation = nullptr;
   QList<TransferItem> rows;
+  QString progressText = QStringLiteral("%p%");
+  QString speedText;
   bool expanded = false;
   bool transferring = false;
   bool cancelPending = false;

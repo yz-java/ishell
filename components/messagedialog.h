@@ -89,6 +89,8 @@ class MessageDialog : public QDialog {
  private:
   void initUi();
   void updateButtons();
+  // 按正文 / 标题 / 按钮的宽度计算弹窗宽度，返回正文可用宽度。
+  int updateContentWidth();
   void updateBodyHeight();
   int maxBodyHeight() const;
   void updateWindowMask();

@@ -5,6 +5,10 @@
         <file>icons/console.png</file>
         <file>icons/folder.png</file>
         <file>icons/add.png</file>
+        <file>icons/copy.png</file>
+        <file>icons/delete.png</file>
+        <file>icons/eye.png</file>
+        <file>icons/eye-off.png</file>
         <file>icons/manager.png</file>
         <file>icons/save.png</file>
         <file>icons/server.png</file>

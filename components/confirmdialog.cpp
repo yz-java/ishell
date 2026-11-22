@@ -15,41 +15,52 @@ ConfirmDialog::ConfirmDialog(QWidget *parent, QString title,
 
 ConfirmDialog::ConfirmDialog(QWidget *parent, QString title,
                              QString okButtonName, QString cancelButtonName)
-    : QDialog(parent) {
-  if (!title.isEmpty()) {
-    setWindowTitle(title);
-  }
+    : AppDialog(parent) {
+  setTitleText(title.isEmpty() ? tr("请输入") : title);
   setModal(true);
-#ifdef Q_OS_MAC
-  setWindowFlags(windowFlags() &
-                 ~Qt::WindowMaximizeButtonHint);  // 禁止最大化按钮
-  setFixedSize(200, 100);
-#endif
 
-  QVBoxLayout *rootlayout = new QVBoxLayout();
-  inputEdit = new QLineEdit(this);
-  rootlayout->addWidget(inputEdit);
-  QHBoxLayout *hlayout = new QHBoxLayout();
-  QPushButton *cancelButton = new QPushButton(cancelButtonName);
+  QWidget *content = new QWidget;
+  QVBoxLayout *contentLayout = new QVBoxLayout(content);
+  contentLayout->setContentsMargins(22, 12, 22, 12);
+  contentLayout->setSpacing(0);
+  inputEdit = new QLineEdit(content);
+  contentLayout->addWidget(inputEdit);
+  setContentWidget(content);
+
+  QWidget *footer = new QWidget;
+  QHBoxLayout *footerLayout = new QHBoxLayout(footer);
+  footerLayout->setContentsMargins(0, 0, 0, 0);
+  footerLayout->setSpacing(10);
+  QPushButton *cancelButton = new QPushButton(cancelButtonName, footer);
   cancelButton->setAutoDefault(false);
-  connect(cancelButton, &QPushButton::clicked, [=]() { this->close(); });
-  okButton = new QPushButton(okButtonName, this);
+  cancelButton->setMinimumWidth(84);
+  connect(cancelButton, &QPushButton::clicked, this,
+          [this]() { this->close(); });
+  okButton = new QPushButton(okButtonName, footer);
   okButton->setAutoDefault(true);
   okButton->setDefault(true);
+  okButton->setMinimumWidth(84);
   markPrimaryButton(okButton);
-  connect(okButton, &QPushButton::clicked, [=]() {
-    emit confirmEditEvent(inputEdit->text());
+  connect(okButton, &QPushButton::clicked, this, [this]() {
+    const QString input = inputEdit->text();
+    if (inputValidator && !inputValidator(input)) {
+      // 校验失败时保持弹窗打开，方便用户直接修改。
+      inputEdit->setFocus();
+      return;
+    }
+    emit confirmEditEvent(input);
     this->close();
   });
-  hlayout->addWidget(cancelButton);
-  hlayout->addWidget(okButton);
-  rootlayout->addLayout(hlayout);
+  footerLayout->addStretch(1);
+  footerLayout->addWidget(cancelButton);
+  footerLayout->addWidget(okButton);
+  setFooterWidget(footer);
 
-  this->setLayout(rootlayout);
 }
 
 void ConfirmDialog::setTitleText(QString titleText) {
-  setWindowTitle(titleText);
+  AppDialog::setTitleText(titleText);
+  adjustSize();
 }
 
 void ConfirmDialog::setEditText(QString editText) {
@@ -58,8 +69,14 @@ void ConfirmDialog::setEditText(QString editText) {
 
 void ConfirmDialog::setOkButtonName(QString buttonName) {
   okButton->setText(buttonName);
+  adjustSize();
 }
 
 void ConfirmDialog::setPasswordMode(bool enabled) {
   inputEdit->setEchoMode(enabled ? QLineEdit::Password : QLineEdit::Normal);
+}
+
+void ConfirmDialog::setInputValidator(
+    std::function<bool(const QString &)> validator) {
+  inputValidator = validator;
 }

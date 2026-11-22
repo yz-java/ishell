@@ -63,7 +63,6 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 find_package(QT NAMES Qt6 Qt5 COMPONENTS Widgets Concurrent Sql Network OpenGL SerialPort REQUIRED)
 find_package(Qt${QT_VERSION_MAJOR} COMPONENTS Widgets Concurrent Sql Network OpenGL SerialPort REQUIRED)
 
-add_subdirectory(third_party/libvterm)
 add_subdirectory(terminal)
 
 IF (WIN32)
