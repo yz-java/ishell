@@ -59,8 +59,7 @@ MainWindow::MainWindow(QWidget *parent)
     setGeometry(screen->availableGeometry());
   }
 
-  QDir dir;
-  dir.mkdir(Common::workspacePath);
+  QDir().mkpath(Common::workspacePath);
 
   DBUtil::GetInstance()->init();
 
