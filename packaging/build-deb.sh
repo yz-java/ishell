@@ -7,9 +7,9 @@
 #   BUILD_DIR=/path/to/build DIST_DIR=/path/to/dist ./packaging/build-deb.sh
 #   CMAKE_PREFIX_PATH=/path/to/Qt/5.12.12/gcc_64 ./packaging/build-deb.sh
 #
-# 说明：程序的 Qt 依赖使用系统运行库（Ubuntu 22.04 的 Qt 5.15），
-# libvncclient 也使用发行版的 libvncclient1；只有 libssh2 / OpenSSL /
-# libvterm 是构建时静态链接进来的。
+# 说明：除 glibc / libstdc++ / 显卡驱动外，Qt 运行库、Qt 插件、ICU、X11/xcb
+# 等依赖全部随包携带；libssh2 / OpenSSL / libvterm 在构建时静态链接。
+# 另外会按构建所用 Qt 编译 fcitx 输入法插件，保证搜狗等 fcitx 输入法可用。
 
 set -euo pipefail
 umask 022
@@ -40,7 +40,8 @@ fi
 
 ARCH="$(dpkg --print-architecture)"
 PKG_NAME="ishell"
-DEB_VERSION="${VERSION}-1"
+DEB_REVISION="${DEB_REVISION:-2}"
+DEB_VERSION="${VERSION}-${DEB_REVISION}"
 STAGE_DIR="$DIST_DIR/stage"
 DEB_FILE="$DIST_DIR/${PKG_NAME}_${DEB_VERSION}_${ARCH}.deb"
 
@@ -93,6 +94,14 @@ if [[ ! -d "$QT5_PLUGINS" ]]; then
   exit 1
 fi
 echo "==> Qt 运行时：$QT5_PREFIX（插件：$QT5_PLUGINS）"
+
+# 发行版自带的 fcitx Qt 插件是针对发行版 Qt（如 5.15）编译的，Qt 5.12
+# 运行时会因版本不匹配拒绝加载。这里用同一套 Qt 从源码编译一份。
+QT5_VERSION="$("$QT5_PREFIX/bin/qmake" -query QT_VERSION 2>/dev/null || true)"
+QT5_VERSION="${QT5_VERSION:-unknown}"
+echo "==> 构建 fcitx 输入法插件（Qt $QT5_VERSION）"
+FCITX_PLUGIN="$(bash "$ROOT_DIR/packaging/build-fcitx-qt5.sh" \
+  "$QT5_PREFIX" "$BUILD_DIR")"
 
 APP_DIR="$STAGE_DIR/usr/lib/ishell"
 APP_LIB_DIR="$APP_DIR/lib"
@@ -190,6 +199,10 @@ copy_plugin xcbglintegrations libqxcb-glx-integration.so
 copy_plugin xcbglintegrations libqxcb-egl-integration.so
 copy_plugin sqldrivers libqsqlite.so
 copy_plugin platforminputcontexts libcomposeplatforminputcontextplugin.so
+# fcitx（搜狗、小企鹅等）插件由 build-fcitx-qt5.sh 按当前 Qt 编译。
+install -D -m755 "$FCITX_PLUGIN" \
+  "$APP_PLUGIN_DIR/platforminputcontexts/libfcitxplatforminputcontextplugin.so"
+PLUGIN_SOURCES+=("$FCITX_PLUGIN")
 if [[ -d "$QT5_PLUGINS/imageformats" ]]; then
   install -d -m755 "$APP_PLUGIN_DIR/imageformats"
   while IFS= read -r -d '' src; do
@@ -269,10 +282,26 @@ chmod 644 "$STAGE_DIR/usr/share/doc/$PKG_NAME/README.md.gz"
   sed -e 's/^$/./' -e 's/^/ /' "$ROOT_DIR/LICENSE"
 } > "$STAGE_DIR/usr/share/doc/$PKG_NAME/copyright"
 
+# 随包的 fcitx 输入法插件来自 fcitx-qt5（BSD-3-Clause），单独列出版权声明。
+FCITX_COPYING="$BUILD_DIR/_deps/fcitx-qt5-1.2.7/COPYING.BSD"
+if [[ -f "$FCITX_COPYING" ]]; then
+  {
+    echo
+    echo "Files: usr/lib/ishell/plugins/platforminputcontexts/libfcitxplatforminputcontextplugin.so"
+    echo "Copyright: 2011-2017 CSSlayer <wengxt@gmail.com>"
+    echo "Source: https://github.com/fcitx/fcitx-qt5"
+    echo "License: BSD-3-clause"
+    sed -e 's/^$/./' -e 's/^/ /' "$FCITX_COPYING"
+  } >> "$STAGE_DIR/usr/share/doc/$PKG_NAME/copyright"
+else
+  echo "警告：找不到 $FCITX_COPYING，copyright 未包含 fcitx 插件声明" >&2
+fi
+
 {
   echo "ishell ($DEB_VERSION) jammy; urgency=medium"
   echo
-  echo "  * Release $VERSION."
+  echo "  * Release $VERSION (packaging revision $DEB_REVISION)."
+  echo "  * Bundle a Qt-compatible fcitx platform input context plugin."
   echo
   echo " -- $MAINTAINER  $(date -R)"
 } | gzip -9 -n > "$STAGE_DIR/usr/share/doc/$PKG_NAME/changelog.Debian.gz"
