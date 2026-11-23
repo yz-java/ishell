@@ -12,8 +12,6 @@
 #include <QPainterPath>
 #include <QPalette>
 #include <QPushButton>
-#include <QRegion>
-#include <QResizeEvent>
 #include <QScreen>
 #include <QShowEvent>
 #include <QStyle>
@@ -24,16 +22,6 @@
 #include <QVBoxLayout>
 #include <QtMath>
 
-#if defined(Q_OS_LINUX)
-#include <X11/Xlib.h>
-// Xlib 的 None 等宏会和下面的 Icon::None / StandardButton 名称冲突。
-#undef None
-#undef Bool
-#undef Status
-#undef Success
-#undef Always
-#endif
-
 namespace {
 
 // 弹窗宽度按内容在上下限之间自适应：短提示不再被固定宽度拉出大片空白，
@@ -42,7 +30,6 @@ const int kCardMinWidth = 340;
 const int kCardMaxWidth = 460;
 const int kBodyMargin = 22;
 const int kMaxBodyWidth = kCardMaxWidth - kBodyMargin * 2;
-const int kCardRadius = 12;
 const int kMinBodyHeight = 18;
 // 正文滚动条的宽度（QSS 里 8px）加上少量余量，长文本时预留。
 const int kScrollBarSpace = 12;
@@ -50,29 +37,6 @@ const int kIconSize = 36;
 const int kHeaderSpacing = 12;
 const int kCloseButtonSize = 26;
 const int kFooterSpacing = 10;
-
-// 有合成器时使用透明窗口，让圆角边缘由 QSS 做抗锯齿；
-// 没有合成器的 X11 只能退回窗口蒙版（边缘是硬裁剪的）。
-bool compositingAvailable() {
-  const QString platform = QGuiApplication::platformName();
-  if (platform.contains(QStringLiteral("wayland"), Qt::CaseInsensitive) ||
-      !qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY")) {
-    return true;
-  }
-#if defined(Q_OS_LINUX)
-  if (platform.contains(QStringLiteral("xcb"), Qt::CaseInsensitive)) {
-    Display *display = XOpenDisplay(nullptr);
-    if (!display) {
-      return true;
-    }
-    const Atom selection = XInternAtom(display, "_NET_WM_CM_S0", False);
-    const bool available = XGetSelectionOwner(display, selection) != 0;
-    XCloseDisplay(display);
-    return available;
-  }
-#endif
-  return true;
-}
 
 QPixmap makeMessageIcon(MessageDialog::Icon type, int size,
                         qreal devicePixelRatio) {
@@ -181,11 +145,9 @@ void MessageDialog::initUi() {
   setObjectName(QStringLiteral("messageDialog"));
   setWindowTitle(tr("提示"));
   setWindowFlags(Qt::Dialog | Qt::FramelessWindowHint);
-  static const bool compositing = compositingAvailable();
-  useWindowMask = !compositing;
-  if (!useWindowMask) {
-    setAttribute(Qt::WA_TranslucentBackground);
-  }
+  // 只面向带合成器的现代桌面：透明窗口配合 QSS 圆角即可，不再使用
+  // 窗口蒙版兜底，也就不需要查询系统合成器。
+  setAttribute(Qt::WA_TranslucentBackground);
   setModal(true);
   setWindowModality(parentWidget() ? Qt::WindowModal : Qt::ApplicationModal);
   setFixedWidth(kCardMinWidth);
@@ -509,7 +471,6 @@ void MessageDialog::showEvent(QShowEvent *event) {
   if (!positioned) {
     positioned = true;
     adjustSize();
-    updateWindowMask();
 
     QRect anchorRect;
     if (QWidget *anchor = parentWidget()) {
@@ -553,20 +514,6 @@ void MessageDialog::showEvent(QShowEvent *event) {
   } else if (cancelButton->isVisible()) {
     cancelButton->setFocus();
   }
-}
-
-void MessageDialog::resizeEvent(QResizeEvent *event) {
-  QDialog::resizeEvent(event);
-  updateWindowMask();
-}
-
-void MessageDialog::updateWindowMask() {
-  if (!useWindowMask || size().isEmpty()) {
-    return;
-  }
-  QPainterPath path;
-  path.addRoundedRect(QRectF(rect()), kCardRadius, kCardRadius);
-  setMask(QRegion(path.toFillPolygon().toPolygon()));
 }
 
 bool MessageDialog::eventFilter(QObject *watched, QEvent *event) {

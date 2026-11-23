@@ -230,7 +230,8 @@ void SerialConsole::startSession() {
   stopSession();
   updateParameterLabel();
   terminal_->clearScrollback();
-  statusOverlay_->showConnecting(targetLabel());
+  statusOverlay_->showConnecting(targetLabel(),
+                                 tr("正在打开串口，请稍候…"));
 
   if (info_.serialPortName.trimmed().isEmpty()) {
     statusOverlay_->showFailure(

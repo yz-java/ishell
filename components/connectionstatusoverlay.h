@@ -22,7 +22,8 @@ class ConnectionStatusOverlay : public QWidget {
 
   explicit ConnectionStatusOverlay(QWidget *parent = nullptr);
 
-  void showConnecting(const QString &target);
+  void showConnecting(const QString &target,
+                      const QString &hint = QString());
   void showFailure(const QString &target, const QString &reason,
                    const QString &hint, const QString &detail = QString());
   void showDisconnected(const QString &target, const QString &reason);

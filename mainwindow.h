@@ -14,7 +14,6 @@ class QAction;
 class QCloseEvent;
 class QSplitter;
 class QToolButton;
-class VncConsole;
 #ifdef WIN32
 #pragma execution_character_set("utf-8")
 #endif
@@ -37,9 +36,6 @@ class MainWindow : public QMainWindow {
   void keyPressEvent(QKeyEvent *e);
   void closeEvent(QCloseEvent *event) override;
 
- signals:
-  void alertErrorMessageBox(QString msg);
-
  private slots:
   void openSSHConnect(ConnectInfo connectInfo);
 
@@ -54,7 +50,7 @@ class MainWindow : public QMainWindow {
   void openAssetManager();
 
  private:
-  struct DetachedVncInfo {
+  struct DetachedSessionInfo {
     QString title;
     QIcon icon;
     QString tooltip;
@@ -72,12 +68,13 @@ class MainWindow : public QMainWindow {
   void openLocalTerminal();
   void closeSessionTab(int index);
   void setSidebarVisible(bool visible);
-  void detachVncPage(VncConsole *page, bool fullScreen);
-  void redockVncPage(VncConsole *page);
-  void toggleVncFullScreen(VncConsole *page);
-  void closeDetachedVncPages();
-  QHash<VncConsole *, DetachedVncInfo> detachedVncPages_;
+  void detachSessionPage(QWidget *page, bool fullScreen);
+  void redockSessionPage(QWidget *page);
+  void toggleSessionFullScreen(QWidget *page);
+  void closeDetachedSessionPages();
+  void focusSessionPage(QWidget *page);
+  void setSessionDetached(QWidget *page, bool detached);
+  void setSessionFullScreen(QWidget *page, bool fullScreen);
+  QHash<QWidget *, DetachedSessionInfo> detachedSessionPages_;
 };
 #endif  // MAINWINDOW_H
-
-extern MainWindow *mainwindow;

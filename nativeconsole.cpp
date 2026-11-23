@@ -187,7 +187,8 @@ void NativeConsole::setFilePanelVisible(bool visible) {
 void NativeConsole::startSession() {
   stopSession();
   terminal_->clearScrollback();
-  statusOverlay_->showConnecting(connectionLabel());
+  statusOverlay_->showConnecting(connectionLabel(),
+                                 tr("正在建立 SSH 会话，请稍候…"));
 
   if (connectInfo_.authType == 2) {
     sshClient_ = new SSHClient(

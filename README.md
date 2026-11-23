@@ -33,9 +33,9 @@ ishell 使用 C++11 + Qt 编写，网络与渲染全部走原生实现：`libssh
 | 串口终端 | 已支持 | 设备、波特率、数据位、校验位、停止位、流控可配置，原生终端渲染 |
 | SSH 会话 | 已支持 | 密码或公私钥认证、pty 尺寸同步、中文状态卡片 |
 | 文件管理 | 已支持 | SFTP / SCP 双传输方式，支持独立页签和 SSH 会话内嵌面板 |
-| VNC 远控 | 已支持 | 原生 RFB + OpenGL 渲染，可停靠页签、独立窗口、全屏 |
+| VNC 远控 | 可选（默认关闭） | 启用 `WITH_LIBVNCSERVER` 后提供原生 RFB + OpenGL 渲染，可停靠页签、独立窗口、全屏 |
 | 资产管理 | 已支持 | 分组树、搜索、快捷操作栏、右键菜单、复制粘贴、加密备份/恢复 |
-| RDP | 未启用 | 代码入口与 `xfree-rdp/` 保留，默认构建不编译 |
+| RDP | 可选（默认关闭） | 启用 `WITH_FREERDP` 后在 Linux/X11 构建中使用 FreeRDP + OpenGL 嵌入式 RDP 页签 |
 | 界面主题 | 已支持 | 全局浅色科技风主题、统一线性图标 |
 
 ### 设计取舍
@@ -44,7 +44,7 @@ ishell 使用 C++11 + Qt 编写，网络与渲染全部走原生实现：`libssh
 - **单窗口 + 页签**：本地终端、串口、SSH、文件管理、VNC 都是页签；关闭最后一个页签会自动补回本地终端，不会留下空窗口。
 - **资产常驻侧边栏**：主窗口左侧固定资产树，随时双击打开连接；需要完整列视图时再用独立资产管理窗口。
 - **状态可解释**：连接中、失败、断开都显示中文状态卡片，给出原因、排查建议和可复制的技术详情，而不是把原始错误直接刷进终端。
-- **线程边界清晰**：libssh2 / libvncclient 只在各自工作线程中使用，GUI 线程只负责界面与渲染。
+- **线程边界清晰**：libssh2 / libvncclient / libfreerdp 只在各自工作线程中使用，GUI 线程只负责界面与渲染。
 
 ## 界面截图
 
@@ -65,6 +65,8 @@ ishell 使用 C++11 + Qt 编写，网络与渲染全部走原生实现：`libssh
 ![原生终端](docs/screenshots/terminal-demo.png)
 
 **统一弹窗**：消息、警告、错误和确认框共用一套圆角卡片、状态图标和主题按钮。
+圆角通过透明窗口实现，依赖桌面合成器；X11 下需要启用合成器（现代桌面默认启用），
+否则圆角外可能露出黑边。
 
 ![统一弹窗](docs/screenshots/message-dialog.png)
 
@@ -73,13 +75,15 @@ ishell 使用 C++11 + Qt 编写，网络与渲染全部走原生实现：`libssh
 ### 环境要求
 
 - CMake ≥ 3.5（建议 3.16+）与支持 C++11 的编译器
-- Qt 5.12+（Widgets、Concurrent、Sql、Network、OpenGL、SerialPort）。当前代码按 Qt5 API 编写；
-  CMake 的 `find_package(QT NAMES Qt6 Qt5 ...)` 会优先探测 Qt6，如果系统同时装了 Qt6，
-  请显式把 `CMAKE_PREFIX_PATH` 指向 Qt5。
+- Qt 5.12+（Widgets、Concurrent、Sql、Network、SerialPort；启用 VNC 时还需要 OpenGL）。
+  当前代码按 Qt5 API 编写；CMake 的 `find_package(QT NAMES Qt6 Qt5 ...)` 会优先探测 Qt6，
+  如果系统同时装了 Qt6，请显式把 `CMAKE_PREFIX_PATH` 指向 Qt5。
 - OpenSSL
 - libssh2
-- LibVNCServer（提供 `rfbclient` 与 CMake config）
-- Linux 额外需要 X11、Xext、Xcursor、pthread、rt、GL 和 `libutil`（`forkpty`）
+- LibVNCServer（可选，启用 VNC 时需要，提供 `rfbclient` 与 CMake config）
+- FreeRDP 3 + WinPR（可选，启用 RDP 时需要，仅支持 Linux/X11）
+- Linux 额外需要 pthread、rt 和 `libutil`（`forkpty`）；启用 VNC 时还需要 GL。
+  Qt 的 xcb 平台插件运行时仍会使用系统 X11/Wayland 库，但项目不再直接链接 Xlib。
 - Windows 额外链接 `ws2_32`
 - `libvterm 0.3.3` 已裁剪后放在 `terminal/libvterm/`，无需单独安装
 
@@ -108,8 +112,9 @@ sudo apt install build-essential cmake ninja-build \
 CMakeLists 通过 `find_package(Libssh2 CONFIG REQUIRED)` 查找 libssh2 的 CMake config；
 如果系统包只提供 pkg-config 而没有 `libssh2-config.cmake`，请改用 vcpkg 或从源码安装 libssh2。
 
-LibVNCServer 需要提供 `rfbclient` 和 `LibVNCServerConfig.cmake`。如果所用的 vcpkg 基线或
-发行版包没有合适的 CMake config，直接从源码安装即可（默认装到 `/usr/local`）：
+启用 VNC（`-DWITH_LIBVNCSERVER=ON`）时，LibVNCServer 需要提供 `rfbclient` 和
+`LibVNCServerConfig.cmake`。如果所用的 vcpkg 基线或发行版包没有合适的 CMake config，
+直接从源码安装即可（默认装到 `/usr/local`）：
 
 ```bash
 git clone https://github.com/LibVNC/libvncserver.git
@@ -123,20 +128,39 @@ sudo cmake --install libvncserver/build
 
 ### 调整 CMake 的依赖路径
 
-`CMakeLists.txt` 顶部目前写死了三个平台的 vcpkg 工具链路径：
+`CMakeLists.txt` 不再写死 vcpkg 工具链路径。需要 vcpkg 时通过命令行传入：
 
-```cmake
-if(WIN32)
-  set(CMAKE_TOOLCHAIN_FILE D:/vcpkg/scripts/buildsystems/vcpkg.cmake)
-elseif(APPLE)
-  set(CMAKE_TOOLCHAIN_FILE /Users/yangzhao/Desktop/my_project/vcpkg/scripts/buildsystems/vcpkg.cmake)
-elseif(UNIX)
-  set(CMAKE_TOOLCHAIN_FILE /home/yangzhao/project/vcpkg/scripts/buildsystems/vcpkg.cmake)
-endif(WIN32)
+```bash
+cmake -S . -B build \
+  -DCMAKE_TOOLCHAIN_FILE=/path/to/vcpkg/scripts/buildsystems/vcpkg.cmake
 ```
 
-构建前请把它们改成自己的 vcpkg 路径；如果使用系统包，直接删除这段 `set(...)`，再通过
-`-DCMAKE_TOOLCHAIN_FILE=...`（需要 vcpkg 时）或 `CMAKE_PREFIX_PATH` 传入依赖位置。
+使用系统包时不需要工具链文件，通过 `-DCMAKE_PREFIX_PATH=/path/to/Qt/5.12.12/gcc_64`
+指定 Qt 等依赖的位置即可。
+
+### 可选协议开关
+
+LibVNCServer 和 FreeRDP 都是可选的，默认关闭。不打开时对应的源码不会参与编译，
+CMake 也不会去查找这两个库，VNC / RDP 入口在界面上会显示为不可用。
+
+| CMake 选项 | 默认值 | 说明 |
+|---|---|---|
+| `WITH_LIBVNCSERVER` | `OFF` | 启用 LibVNCServer（VNC）支持 |
+| `WITH_FREERDP` | `OFF` | 启用 FreeRDP（RDP）支持，仅限 Linux/X11 |
+
+```bash
+# 只启用 VNC
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+  -DWITH_LIBVNCSERVER=ON
+
+# 同时启用 VNC 和 RDP
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+  -DWITH_LIBVNCSERVER=ON \
+  -DWITH_FREERDP=ON
+```
+
+已有的 `build` 目录会缓存选项值，切换开关后重新执行一次 `cmake -S . -B build`
+（或删除 `CMakeCache.txt`）即可生效。
 
 ### 构建主程序
 
@@ -238,7 +262,7 @@ SQLite 驱动、图片格式、输入法）、ICU、X11/xcb、字体、SQLite �
   新建对话框可以直接继承 `AppDialog` 复用这套样式：
   - 名称放在页签上方，所有协议公用；主机放在页签下方，仅 SSH / VNC / RDP 需要填写，串口页签下隐藏
   - SSH 认证：端口（默认 22）、密码，或公钥/私钥文件 + 私钥口令
-  - VNC 认证：端口（默认 5900）、密码（用户名会保存，但当前认证只使用密码）
+  - VNC 认证：端口（默认 5900）、密码可留空（用户名会保存，但当前认证只使用密码）
   - RDP 认证：端口（默认 3389）、用户名、密码
   - 串口：设备（可自动扫描或手动输入）、波特率、数据位、校验位、停止位、流控
   - 密码、私钥口令、VNC/RDP 密码默认显示为圆点；输入框右侧的眼睛图标可临时切换明文，
@@ -331,10 +355,16 @@ SQLite 驱动、图片格式、输入法）、ICU、X11/xcb、字体、SQLite �
 ### VNC 远控
 
 - 默认使用 `5900` 端口，认证方式为经典 VNC 密码认证（`vncUserName` 不参与认证）。
+  密码可以留空，用于未启用认证的 VNC 服务器；如果服务器要求密码，连接状态卡片会提示
+  检查密码配置。
 - `VncViewerWidget` 是原生 OpenGL 控件：远端画面只上传发生变化的区域，避免整帧重绘。
 - 页签工具栏提供：
+  - **重新连接**：断开当前 RFB 会话并用当前参数重新握手，无需关闭页签
   - **独立窗口**：把当前 VNC 会话弹出为独立窗口，连接继续复用，不会重新握手
   - **全屏**：把会话放入独立窗口并全屏；全屏时保留顶部工具栏，用于退出全屏或停靠
+  - **Ctrl+Alt+Del**：连接成功后可用，向远端依次发送 Control、Alt、Delete 键
+- 连接中、连接失败和会话意外断开都会在画面上显示状态卡片，失败时给出排查建议
+  和可复制的错误信息；卡片上的 `重试` / `重新连接` 与工具栏按钮等价。
 - 独立窗口内可以点 **停靠标签页** 回到主窗口；关闭独立窗口即结束该 VNC 会话。
 - 独立窗口也响应窗口管理器自带的全屏/还原，工具栏文字会同步变化。
 - `Tab` / `Shift+Tab` 发送给远程桌面，不参与 Qt 焦点链切换。
@@ -378,12 +408,37 @@ SQLite 驱动、图片格式、输入法）、ICU、X11/xcb、字体、SQLite �
 | `Ctrl+Shift+B` | 显示 / 隐藏资产侧边栏 |
 | `Ctrl+Shift+T` | 新建本地终端 |
 
-### RDP（未启用）
+### RDP（可选）
 
-RDP 的设计入口、资产字段和 `xfree-rdp/` 适配代码仍在仓库中，但 `CMakeLists.txt` 里
-FreeRDP 的查找与 `XFREE_RDP` 宏目前是注释状态，默认构建不包含 RDP 实现。
-因此当前版本点击 Linux 右键菜单中的 `RDP连接` 不会建立会话；需要 RDP 时请先接入
-FreeRDP 并打开对应的编译开关。
+RDP 使用 FreeRDP 3 直接嵌入主窗口标签页，不再启动外部 X11 窗口。页签内提供：
+
+- OpenGL 纹理渲染，自适应等比缩放的远程桌面画面
+- 鼠标移动 / 按键 / 滚轮，键盘按下与释放成对发送
+- `Ctrl+Alt+Del` 快捷按钮
+- `重新连接` 与 1024×768 ~ 1920×1080 的分辨率切换
+- 与 VNC 一致的独立窗口、全屏和重新停靠
+- 连接中 / 失败 / 断开的统一状态卡片，失败后可重试
+
+如果资产里没有保存 RDP 密码，打开连接时会弹出一次登录密码输入框；输入的密码
+只用于当前会话，不会写回资产数据库。留空则会用空密码继续连接。
+
+需要 RDP 时安装 FreeRDP 3 + WinPR，并在配置时打开开关：
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DWITH_FREERDP=ON
+```
+
+该开关目前只支持带 X11 的 Linux/Unix 构建；未启用时界面的 `RDP` 入口为不可用状态。
+
+> FreeRDP 的静态库如果带 LTO，需要与当前编译器的主版本兼容。若使用 vcpkg
+> 预编译包时出现 `bytecode stream ... generated with GCC compiler older than 10.0`
+> 之类的错误，请用同一编译器重新构建 FreeRDP，或换用兼容的 GCC 版本。
+>
+> vcpkg 默认以 `-flto` 构建 FreeRDP。如果 `/usr/bin/ld` 指向 gold，链接 ishell
+> 时可能出现 `__cpu_model` 未定义；这是 gold 处理带 LTO 静态库时的链接顺序问题，
+> 与 GCC 版本无关。CMake 在 GNU/Linux 且启用 `WITH_FREERDP` 时会自动为 ishell
+> 追加 `-fuse-ld=bfd`，不需要手动传 `CMAKE_EXE_LINKER_FLAGS`。也可以关闭
+> FreeRDP 的 LTO 后重新构建 vcpkg 包，这样连 bfd 也不需要指定。
 
 ## 配置与数据
 
@@ -417,6 +472,8 @@ FreeRDP 并打开对应的编译开关。
 - SSH 连接尚未做 `known_hosts` 主机指纹校验（代码只初始化了 `LIBSSH2_KNOWNHOSTS` 后释放）。
   首次连接陌生主机时请自行确认目标地址，或通过跳板机/VPN 降低风险。
 - VNC 使用经典密码认证，RFB 流量本身不加密；跨公网时建议走 SSH 隧道或 VPN。
+- RDP 客户端当前自动接受服务器证书（包括自签名或已变更的证书），不会弹出证书确认；
+  跨公网使用时请自行确认目标主机，或通过 VPN / 堡垒机降低中间人风险。
 - 备份文件使用 AES-256-GCM（PBKDF2-HMAC-SHA256、随机 salt/IV，OpenSSL EVP 实现）认证加密，密码错误或文件被篡改时解密会失败。
 - 除 SCP 传输会在远端启动 `scp` 进程外，应用不会自行执行额外命令。
 
@@ -449,6 +506,9 @@ FreeRDP 并打开对应的编译开关。
 ├── vncclient.*                      # RFB 会话线程
 ├── vncviewerwidget.*                # OpenGL 画面渲染与输入
 ├── vncconsole.*                     # VNC 页签 / 独立窗口内容
+├── rdpclient.*                      # FreeRDP 会话线程、帧缓冲与输入队列
+├── rdpviewerwidget.*                # RDP 画面缩放渲染与键鼠映射
+├── rdpconsole.*                     # RDP 页签工具栏、分辨率与状态卡片
 ├── connectmanagerui.*               # 侧边栏与资产管理界面
 ├── connecteditui.*                  # 资源编辑对话框
 ├── backupandrecoverydialog.*        # 备份 / 恢复
@@ -467,6 +527,7 @@ FreeRDP 并打开对应的编译开关。
 | `SSHClient` | 独立 `QThread` | 阻塞式 libssh2 调用都在会话线程；GUI 只投递写入和 pty 尺寸请求 |
 | `SFTPClient` | 独立 `QThread` | 目录读取、上传、下载异步执行；`mkdir/rmdir/remove/rename` 从 GUI 调用时通过 `BlockingQueuedConnection` 切到工作线程 |
 | `VncClient` | 独立 `QThread` | RFB 协议循环；输入事件排队，帧缓冲由互斥锁保护，按脏区域发信号 |
+| `RdpClient` | 独立 `QThread` | FreeRDP 连接与事件循环；GDI 帧缓冲由互斥锁保护，输入事件排队执行 |
 | `TerminalWidget` | GUI 线程 | libvterm 解析 + QPainter 脏区域重绘 + 字形缓存 |
 | `PtyProcess` | GUI 线程 + `QSocketNotifier` | 本地 shell 的 PTY 读写，不阻塞事件循环 |
 
@@ -483,6 +544,7 @@ FreeRDP 并打开对应的编译开关。
   `(字形, 前向色, 粗细, 列宽, DPR)` 缓存到 `QPixmap`。CJK 优先使用带中文字形的等宽字体，
   否则按双列宽自动缩放绘制。
 - VNC：远端帧写入单张 OpenGL 纹理，只 patch 服务器报告的变化区域；输入坐标从控件映射到远端分辨率。
+- RDP：FreeRDP 的 GDI 帧缓冲按脏矩形上传到单张 OpenGL 纹理，只更新服务器报告的变化区域；鼠标坐标反向映射到远端桌面。
 
 ## 开发与测试
 
@@ -513,7 +575,9 @@ QT_QPA_PLATFORM=offscreen ./build-terminal/term-demo --screenshot out.png
    验证收发数据、中文显示、本地回显、重连以及拔掉设备后的状态卡片。
 5. 在 SSH 页签打开文件管理，上传/下载文件，切换 SFTP/SCP，检查传输面板的滑出/收起、进度、
    取消和重连后的路径。
-6. 打开 VNC，测试页签 → 独立窗口 → 全屏 → 停靠，确认连接不会重新握手，键盘和剪贴板正常。
+6. 打开 VNC，测试页签 → 独立窗口 → 全屏 → 停靠，确认连接不会重新握手，键盘和剪贴板正常；
+   点 `重新连接` 后应重新握手并恢复画面，手动断开远端 VNC 服务后应出现断开状态卡片，
+   并可点击卡片上的 `重新连接` 恢复会话。
 
 主程序目前没有自动化 UI 测试；提交涉及界面的改动时，请附上截图或录屏。
 
@@ -523,7 +587,8 @@ QT_QPA_PLATFORM=offscreen ./build-terminal/term-demo --screenshot out.png
 - SSH 未校验 `known_hosts` 主机指纹。
 - 资产密码明文保存在 SQLite；没有主密码/钥匙串。
 - 备份格式已升级为 AES-256-GCM，旧版本写出的 `ishell_backup.data` 不再兼容；升级后请重新生成备份。
-- VNC 按经典密码方式配置，界面没有 TLS/VeNCrypt 选项；本地剪贴板不会发往远端；没有自动重连。
+- VNC 按经典密码方式配置，界面没有 TLS/VeNCrypt 选项；本地剪贴板不会发往远端；没有自动重连
+  （需要手动点工具栏的 `重新连接`）。
 - SCP 只支持单文件；目录不能递归上传/下载；传输中会禁用部分目录操作。
 - 串口暂不支持 XMODEM / YMODEM / ZMODEM 等文件传输协议、自动重连和断线自动重开；
   设备重新插好后可点页签工具栏的 `重连`。串口没有 pty 尺寸，远端不会随窗口变化调整行列。

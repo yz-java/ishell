@@ -51,7 +51,9 @@ MAINTAINER_EMAIL="$(git -C "$ROOT_DIR" config user.email 2>/dev/null || true)"
 MAINTAINER="$MAINTAINER_NAME <$MAINTAINER_EMAIL>"
 
 echo "==> 构建 ishell $VERSION (Release)"
-CMAKE_ARGS=(-DCMAKE_BUILD_TYPE=Release -DISHELL_VERSION="$VERSION")
+# VNC 在 CMake 中默认关闭；发布包保持原有的 VNC 能力，这里显式打开。
+CMAKE_ARGS=(-DCMAKE_BUILD_TYPE=Release -DISHELL_VERSION="$VERSION"
+  -DWITH_LIBVNCSERVER=ON)
 if [[ -n "${CMAKE_PREFIX_PATH:-}" ]]; then
   CMAKE_ARGS+=(-DCMAKE_PREFIX_PATH="$CMAKE_PREFIX_PATH")
 elif [[ -f "$ROOT_DIR/build/CMakeCache.txt" ]]; then

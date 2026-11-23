@@ -6,50 +6,10 @@
 #include <QLabel>
 #include <QLayout>
 #include <QMouseEvent>
-#include <QPainterPath>
-#include <QRegion>
-#include <QResizeEvent>
 #include <QScreen>
 #include <QShowEvent>
 #include <QToolButton>
 #include <QVBoxLayout>
-
-#if defined(Q_OS_LINUX)
-#include <X11/Xlib.h>
-#undef None
-#undef Bool
-#undef Status
-#undef Success
-#undef Always
-#endif
-
-namespace {
-
-const int kCornerRadius = 12;
-
-// 有合成器时用透明窗口让圆角抗锯齿；没有合成器的 X11 用窗口蒙版兜底。
-bool compositingAvailable() {
-  const QString platform = QGuiApplication::platformName();
-  if (platform.contains(QStringLiteral("wayland"), Qt::CaseInsensitive) ||
-      !qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY")) {
-    return true;
-  }
-#if defined(Q_OS_LINUX)
-  if (platform.contains(QStringLiteral("xcb"), Qt::CaseInsensitive)) {
-    Display *display = XOpenDisplay(nullptr);
-    if (!display) {
-      return true;
-    }
-    const Atom selection = XInternAtom(display, "_NET_WM_CM_S0", False);
-    const bool available = XGetSelectionOwner(display, selection) != 0;
-    XCloseDisplay(display);
-    return available;
-  }
-#endif
-  return true;
-}
-
-}  // namespace
 
 AppDialog::AppDialog(QWidget *parent) : QDialog(parent) {
   initUi();
@@ -60,11 +20,9 @@ AppDialog::~AppDialog() = default;
 void AppDialog::initUi() {
   setObjectName(QStringLiteral("appDialog"));
   setWindowFlags(Qt::Dialog | Qt::FramelessWindowHint);
-  static const bool compositing = compositingAvailable();
-  useWindowMask = !compositing;
-  if (!useWindowMask) {
-    setAttribute(Qt::WA_TranslucentBackground);
-  }
+  // 只面向带合成器的现代桌面：透明窗口配合 QSS 圆角即可，不再使用
+  // 窗口蒙版兜底，也就不需要查询系统合成器。
+  setAttribute(Qt::WA_TranslucentBackground);
   setWindowTitle(tr("对话框"));
 
   QVBoxLayout *outerLayout = new QVBoxLayout(this);
@@ -137,8 +95,6 @@ void AppDialog::initUi() {
   footerLayout_->setSpacing(10);
   footerHost->hide();
   cardLayout->addWidget(footerHost);
-
-  updateWindowMask();
 }
 
 void AppDialog::setTitleText(const QString &title) {
@@ -197,7 +153,6 @@ void AppDialog::showEvent(QShowEvent *event) {
   if (!positioned) {
     positioned = true;
     adjustSize();
-    updateWindowMask();
     centerOnParent();
   }
   raise();
@@ -236,20 +191,6 @@ void AppDialog::centerOnParent() {
     }
   }
   move(target.topLeft());
-}
-
-void AppDialog::resizeEvent(QResizeEvent *event) {
-  QDialog::resizeEvent(event);
-  updateWindowMask();
-}
-
-void AppDialog::updateWindowMask() {
-  if (!useWindowMask || size().isEmpty()) {
-    return;
-  }
-  QPainterPath path;
-  path.addRoundedRect(QRectF(rect()), kCornerRadius, kCornerRadius);
-  setMask(QRegion(path.toFillPolygon().toPolygon()));
 }
 
 bool AppDialog::eventFilter(QObject *watched, QEvent *event) {

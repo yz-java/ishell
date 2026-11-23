@@ -277,11 +277,13 @@ void ConnectionStatusOverlay::applyState(State state) {
   }
 }
 
-void ConnectionStatusOverlay::showConnecting(const QString &target) {
+void ConnectionStatusOverlay::showConnecting(const QString &target,
+                                             const QString &hint) {
   applyState(State::Connecting);
   title_->setText(QStringLiteral("正在连接"));
   target_->setText(target);
-  reason_->setText(QStringLiteral("正在建立 SSH 会话，请稍候…"));
+  reason_->setText(hint.isEmpty() ? QStringLiteral("正在建立连接，请稍候…")
+                                  : hint);
   hint_->clear();
   setDetail(QString());
   present();

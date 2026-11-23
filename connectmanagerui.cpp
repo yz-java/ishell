@@ -518,9 +518,15 @@ void ConnectManagerUI::updateActionBar() {
   }
 
   sshAction_->setEnabled(asset);
+#ifdef WITH_LIBVNCSERVER
   vncAction_->setEnabled(asset);
-#ifdef Q_OS_LINUX
+#else
+  vncAction_->setEnabled(false);
+#endif
+#if defined(Q_OS_LINUX) && defined(WITH_FREERDP)
   rdpAction_->setEnabled(asset);
+#elif defined(Q_OS_LINUX)
+  rdpAction_->setEnabled(false);
 #endif
   fileAction_->setEnabled(asset);
   editAction_->setEnabled(hasItem);
@@ -529,9 +535,15 @@ void ConnectManagerUI::updateActionBar() {
   moreAction_->setEnabled(hasItem);
 
   sshAction_->setToolTip(tr("打开 SSH 连接"));
+#ifdef WITH_LIBVNCSERVER
   vncAction_->setToolTip(tr("打开 VNC 连接"));
-#ifdef Q_OS_LINUX
+#else
+  vncAction_->setToolTip(tr("当前构建未启用 VNC 支持"));
+#endif
+#if defined(Q_OS_LINUX) && defined(WITH_FREERDP)
   rdpAction_->setToolTip(tr("打开 RDP 连接"));
+#elif defined(Q_OS_LINUX)
+  rdpAction_->setToolTip(tr("当前构建未启用 RDP 支持"));
 #endif
   fileAction_->setToolTip(tr("打开文件管理"));
   editAction_->setToolTip(asset ? tr("编辑连接") : tr("重命名分组"));
@@ -834,11 +846,13 @@ void ConnectManagerUI::showItemMenu(QTreeWidgetItem *curItem,
       menu.addAction(connectSerial);
     }
 
+#ifdef WITH_LIBVNCSERVER
     QAction *connectVNC = new QAction("VNC连接", this);
     connect(connectVNC, &QAction::triggered,
             [this, info]() { emit openVNCConnect(info); });
     menu.addAction(connectVNC);
-#ifdef Q_OS_LINUX
+#endif
+#if defined(Q_OS_LINUX) && defined(WITH_FREERDP)
     QAction *connectRDP = new QAction("RDP连接", this);
     connect(connectRDP, &QAction::triggered,
             [this, info]() { emit openRDPConnect(info); });

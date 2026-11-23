@@ -38,12 +38,10 @@ class AppDialog : public QDialog {
 
  protected:
   void showEvent(QShowEvent *event) override;
-  void resizeEvent(QResizeEvent *event) override;
   bool eventFilter(QObject *watched, QEvent *event) override;
 
  private:
   void initUi();
-  void updateWindowMask();
 
   QWidget *header = nullptr;
   QLabel *titleLabel = nullptr;
@@ -54,7 +52,6 @@ class AppDialog : public QDialog {
   QHBoxLayout *footerLayout_ = nullptr;
   QFrame *footerSeparator = nullptr;
 
-  bool useWindowMask = false;
   bool positioned = false;
   bool dragging = false;
   QPoint dragOffset;

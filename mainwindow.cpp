@@ -7,7 +7,6 @@
 #include <QFile>
 #include <QGridLayout>
 #include <QGuiApplication>
-#include <QHostInfo>
 #include <QKeyEvent>
 #include <QKeySequence>
 #include <QLabel>
@@ -23,7 +22,6 @@
 #include <QToolButton>
 #include <QVBoxLayout>
 
-#include <thread>
 
 #include "aboutdialog.h"
 #include "connectmanagerui.h"
@@ -34,18 +32,43 @@
 #include "sftpdialog.h"
 #include "terminal/terminalsettingsdialog.h"
 #include "ui_mainwindow.h"
+#ifdef WITH_LIBVNCSERVER
 #include "vncconsole.h"
 #include "vncviewerwidget.h"
+#endif
+#ifdef WITH_FREERDP
+#include "rdpconsole.h"
+#endif
+#include "components/confirmdialog.h"
 #include "components/messagedialog.h"
 
-extern "C" {
-#ifdef XFREE_RDP
-//#include "xfreerdp/xfreerdp.h"
-#include "xfree-rdp/xfreerdp.h"
-#endif
+#ifdef WITH_FREERDP
+namespace {
+
+// 资产里没有保存 RDP 密码时不直接报错，而是在连接前询问一次；输入的密码
+// 只用于本次页签会话，不会写回资产数据库。
+QString promptRdpPassword(QWidget *parent, const ConnectInfo &info,
+                          bool *accepted) {
+  ConfirmDialog dialog(parent, QObject::tr("RDP 登录"));
+  dialog.setTitleText(QObject::tr("RDP 登录：%1@%2")
+                          .arg(info.rdpUserName, info.hostName));
+  dialog.setOkButtonName(QObject::tr("连接"));
+  dialog.setPasswordMode(true);
+  dialog.setEditText(QString());
+
+  QString password;
+  *accepted = false;
+  QObject::connect(&dialog, &ConfirmDialog::confirmEditEvent, &dialog,
+                   [&](const QString &input) {
+                     password = input;
+                     *accepted = true;
+                   });
+  dialog.exec();
+  return password;
 }
 
-MainWindow *mainwindow = NULL;
+}  // namespace
+#endif  // WITH_FREERDP
 
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent), ui(new Ui::MainWindow) {
@@ -76,7 +99,6 @@ void MainWindow::initUI() {
     ui->centralwidget->layout()->setContentsMargins(0, 0, 0, 0);
     ui->centralwidget->layout()->setSpacing(0);
   }
-  mainwindow = this;
 
   QSettings settings;
   sidebarWidth_ = qBound(
@@ -166,9 +188,6 @@ void MainWindow::initUI() {
       }
     });
   }
-
-  connect(this, &MainWindow::alertErrorMessageBox, this,
-          [=](QString msg) { MessageDialog::warning(this, "错误提示", msg); });
 
   QMenu *settingsMenu = ui->menubar->addMenu(tr("设置(&S)"));
   QAction *assetManagerAction = settingsMenu->addAction(tr("资产管理..."));
@@ -289,8 +308,62 @@ void MainWindow::openLocalTerminal() {
   ui->tabWidget->setCurrentIndex(index);
 }
 
-void MainWindow::detachVncPage(VncConsole *page, bool fullScreen) {
-  if (!page || detachedVncPages_.contains(page)) {
+void MainWindow::focusSessionPage(QWidget *page) {
+  if (!page) {
+    return;
+  }
+#ifdef WITH_LIBVNCSERVER
+  if (auto *vnc = qobject_cast<VncConsole *>(page)) {
+    vnc->viewer()->setFocus(Qt::OtherFocusReason);
+    return;
+  }
+#endif
+#ifdef WITH_FREERDP
+  if (auto *rdp = qobject_cast<RdpConsole *>(page)) {
+    rdp->focusViewer();
+    return;
+  }
+#endif
+}
+
+void MainWindow::setSessionDetached(QWidget *page, bool detached) {
+  if (!page) {
+    return;
+  }
+#ifdef WITH_LIBVNCSERVER
+  if (auto *vnc = qobject_cast<VncConsole *>(page)) {
+    vnc->setDetached(detached);
+    return;
+  }
+#endif
+#ifdef WITH_FREERDP
+  if (auto *rdp = qobject_cast<RdpConsole *>(page)) {
+    rdp->setDetached(detached);
+    return;
+  }
+#endif
+}
+
+void MainWindow::setSessionFullScreen(QWidget *page, bool fullScreen) {
+  if (!page) {
+    return;
+  }
+#ifdef WITH_LIBVNCSERVER
+  if (auto *vnc = qobject_cast<VncConsole *>(page)) {
+    vnc->setFullScreen(fullScreen);
+    return;
+  }
+#endif
+#ifdef WITH_FREERDP
+  if (auto *rdp = qobject_cast<RdpConsole *>(page)) {
+    rdp->setFullScreen(fullScreen);
+    return;
+  }
+#endif
+}
+
+void MainWindow::detachSessionPage(QWidget *page, bool fullScreen) {
+  if (!page || detachedSessionPages_.contains(page)) {
     return;
   }
   const int index = ui->tabWidget->indexOf(page);
@@ -298,7 +371,7 @@ void MainWindow::detachVncPage(VncConsole *page, bool fullScreen) {
     return;
   }
 
-  DetachedVncInfo info;
+  DetachedSessionInfo info;
   info.title = ui->tabWidget->tabText(index);
   info.icon = ui->tabWidget->tabIcon(index);
   info.tooltip = ui->tabWidget->tabToolTip(index);
@@ -321,11 +394,11 @@ void MainWindow::detachVncPage(VncConsole *page, bool fullScreen) {
   layout->setContentsMargins(0, 0, 0, 0);
   layout->addWidget(page);
   info.window = window;
-  detachedVncPages_.insert(page, info);
+  detachedSessionPages_.insert(page, info);
   connect(window, &QObject::destroyed, this,
-          [this, page]() { detachedVncPages_.remove(page); });
+          [this, page]() { detachedSessionPages_.remove(page); });
 
-  page->setDetached(true);
+  setSessionDetached(page, true);
   window->installEventFilter(page);
   page->show();
   if (fullScreen) {
@@ -333,15 +406,16 @@ void MainWindow::detachVncPage(VncConsole *page, bool fullScreen) {
   } else {
     window->show();
   }
+  focusSessionPage(page);
 }
 
-void MainWindow::redockVncPage(VncConsole *page) {
-  const auto it = detachedVncPages_.find(page);
-  if (it == detachedVncPages_.end()) {
+void MainWindow::redockSessionPage(QWidget *page) {
+  const auto it = detachedSessionPages_.find(page);
+  if (it == detachedSessionPages_.end()) {
     return;
   }
-  const DetachedVncInfo info = it.value();
-  detachedVncPages_.erase(it);
+  const DetachedSessionInfo info = it.value();
+  detachedSessionPages_.erase(it);
 
   QWidget *window = info.window;
   window->removeEventFilter(page);
@@ -350,8 +424,8 @@ void MainWindow::redockVncPage(VncConsole *page) {
   disconnect(window, nullptr, this, nullptr);
   window->hide();
   window->layout()->removeWidget(page);
-  page->setDetached(false);
-  page->setFullScreen(false);
+  setSessionDetached(page, false);
+  setSessionFullScreen(page, false);
 
   const int index =
       ui->tabWidget->insertTab(info.index, page, info.icon, info.title);
@@ -360,16 +434,16 @@ void MainWindow::redockVncPage(VncConsole *page) {
   window->deleteLater();
   raise();
   activateWindow();
-  page->viewer()->setFocus();
+  focusSessionPage(page);
 }
 
-void MainWindow::toggleVncFullScreen(VncConsole *page) {
+void MainWindow::toggleSessionFullScreen(QWidget *page) {
   if (!page) {
     return;
   }
-  const auto it = detachedVncPages_.constFind(page);
-  if (it == detachedVncPages_.constEnd()) {
-    detachVncPage(page, true);
+  const auto it = detachedSessionPages_.constFind(page);
+  if (it == detachedSessionPages_.constEnd()) {
+    detachSessionPage(page, true);
     return;
   }
   QWidget *window = it.value().window;
@@ -378,26 +452,26 @@ void MainWindow::toggleVncFullScreen(VncConsole *page) {
   } else {
     window->showFullScreen();
   }
-  page->viewer()->setFocus();
+  focusSessionPage(page);
 }
 
-void MainWindow::closeDetachedVncPages() {
-  const auto pages = detachedVncPages_.values();
-  detachedVncPages_.clear();
-  for (const DetachedVncInfo &info : pages) {
+void MainWindow::closeDetachedSessionPages() {
+  const auto pages = detachedSessionPages_.values();
+  detachedSessionPages_.clear();
+  for (const DetachedSessionInfo &info : pages) {
     delete info.window;
   }
 }
 
 void MainWindow::closeEvent(QCloseEvent *event) {
-  closeDetachedVncPages();
+  closeDetachedSessionPages();
   QMainWindow::closeEvent(event);
 }
 
 void MainWindow::keyPressEvent(QKeyEvent *e) {}
 
 MainWindow::~MainWindow() {
-  closeDetachedVncPages();
+  closeDetachedSessionPages();
   if (assetSidebar_) {
     QSettings().setValue(QStringLiteral("ui/assetSidebarWidth"), sidebarWidth_);
   }
@@ -419,6 +493,8 @@ void MainWindow::closeSessionTab(int index) {
   } else if (type == "sftp") {
     static_cast<SftpDialog *>(page)->close();
   } else if (type == "serial") {
+    page->close();
+  } else if (type == "rdp") {
     page->close();
   } else if (type == "local") {
     page->close();
@@ -478,54 +554,92 @@ void MainWindow::openSerialConnect(ConnectInfo connectInfo) {
   console->setProperty("type", "serial");
 }
 
-static void vncErrorCallback(char *msg) {
-  mainwindow->alertErrorMessageBox(QString::fromUtf8(msg));
-}
-
 void MainWindow::openVNCConnect(ConnectInfo connectInfo) {
-  if (connectInfo.hostName.isEmpty() || connectInfo.vncPassword.isEmpty() ||
-      connectInfo.vncPort == 0) {
-    MessageDialog::warning(this, "错误", "VNC认证配置错误");
+#ifdef WITH_LIBVNCSERVER
+  // 密码允许为空：未启用认证的 VNC 服务器不需要密码；需要密码但资产里
+  // 没填时，由连接状态卡片提示用户检查密码配置。
+  if (connectInfo.hostName.trimmed().isEmpty() || connectInfo.vncPort == 0) {
+    MessageDialog::warning(this, "错误", "VNC 连接配置错误：请填写主机地址和端口");
     return;
   }
 
   int count = ui->tabWidget->count();
   VncConsole *page = new VncConsole(connectInfo, ui->tabWidget);
+  connect(page, &VncConsole::closeRequested, this, [this, page]() {
+    const int index = ui->tabWidget->indexOf(page);
+    if (index >= 0) {
+      closeSessionTab(index);
+    }
+  });
   connect(page, &VncConsole::detachRequested, this,
-          [this, page]() { detachVncPage(page, false); });
+          [this, page]() { detachSessionPage(page, false); });
   connect(page, &VncConsole::redockRequested, this,
-          [this, page]() { redockVncPage(page); });
+          [this, page]() { redockSessionPage(page); });
   connect(page, &VncConsole::fullScreenToggleRequested, this,
-          [this, page]() { toggleVncFullScreen(page); });
+          [this, page]() { toggleSessionFullScreen(page); });
 
   ui->tabWidget->insertTab(count, page, QIcon(":/icons/desktop.png"),
                            connectInfo.name + "-vnc");
   ui->tabWidget->setTabToolTip(count, connectInfo.hostName);
   ui->tabWidget->setCurrentIndex(count);
-  page->viewer()->setFocus(Qt::OtherFocusReason);
+  focusSessionPage(page);
+#else
+  Q_UNUSED(connectInfo);
+  MessageDialog::warning(
+      this, tr("提示"),
+      tr("当前构建未启用 VNC 支持。\n"
+         "如需使用，请在配置时加上 -DWITH_LIBVNCSERVER=ON。"));
+#endif
 }
 
 void MainWindow::openRDPConnect(ConnectInfo connectInfo) {
+#ifdef WITH_FREERDP
   if (connectInfo.hostName.isEmpty() || connectInfo.rdpUserName.isEmpty() ||
-      connectInfo.rdpPassword.isEmpty() || connectInfo.rdpPort == 0) {
+      connectInfo.rdpPort == 0) {
     MessageDialog::warning(this, "错误", "RDP认证配置错误");
     return;
   }
-  std::thread t([=]() {
-    QHostInfo info = QHostInfo::fromName(connectInfo.hostName);
-    QString hostName = info.addresses().first().toString();
-    std::string host_name = hostName.toStdString();
-    char *host = (char *)host_name.data();
-    std::string userName = connectInfo.rdpUserName.toStdString();
-    char *un = (char *)userName.data();
-    std::string password = connectInfo.rdpPassword.toStdString();
-    char *pwd = (char *)password.data();
-    int port = connectInfo.rdpPort;
-#ifdef XFREE_RDP
-    openRDPViewer(host, un, pwd, port, vncErrorCallback);
-#endif
+
+  if (connectInfo.rdpPassword.isEmpty()) {
+    bool accepted = false;
+    const QString password = promptRdpPassword(this, connectInfo, &accepted);
+    if (!accepted) {
+      return;
+    }
+    connectInfo.rdpPassword = password;
+  }
+
+  const QString title = connectInfo.name.trimmed().isEmpty()
+                            ? connectInfo.hostName
+                            : connectInfo.name;
+  RdpConsole *page = new RdpConsole(connectInfo, ui->tabWidget);
+  connect(page, &RdpConsole::closeRequested, this, [this, page]() {
+    const int index = ui->tabWidget->indexOf(page);
+    if (index >= 0) {
+      closeSessionTab(index);
+    }
   });
-  t.detach();
+  connect(page, &RdpConsole::detachRequested, this,
+          [this, page]() { detachSessionPage(page, false); });
+  connect(page, &RdpConsole::redockRequested, this,
+          [this, page]() { redockSessionPage(page); });
+  connect(page, &RdpConsole::fullScreenToggleRequested, this,
+          [this, page]() { toggleSessionFullScreen(page); });
+  const int count = ui->tabWidget->count();
+  ui->tabWidget->insertTab(count, page,
+                           QIcon(QStringLiteral(":/icons/server.png")),
+                           title + "-rdp");
+  ui->tabWidget->setTabToolTip(count, connectInfo.hostName);
+  ui->tabWidget->setCurrentIndex(count);
+  page->setProperty("type", "rdp");
+  focusSessionPage(page);
+#else
+  Q_UNUSED(connectInfo);
+  MessageDialog::warning(
+      this, tr("提示"),
+      tr("当前构建未启用 RDP 支持。\n"
+         "如需使用，请在配置时加上 -DWITH_FREERDP=ON。"));
+#endif
 }
 
 void MainWindow::openSFTPConnect(ConnectInfo connectInfo) {

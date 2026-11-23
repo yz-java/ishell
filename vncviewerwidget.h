@@ -25,6 +25,17 @@ class VncViewerWidget : public QOpenGLWidget, protected QOpenGLFunctions {
   explicit VncViewerWidget(QWidget *parent, ConnectInfo info);
   ~VncViewerWidget() override;
 
+  // Tear down any current session and open a fresh RFB connection.
+  void restart();
+  void stop();
+  // Send Control, Alt and Delete key down/up in sequence to the RFB server.
+  void sendCtrlAltDel();
+
+ signals:
+  void connected();
+  void connectionFailed(const QString &message);
+  void disconnected();
+
  protected:
   void initializeGL() override;
   void paintGL() override;
@@ -42,7 +53,6 @@ class VncViewerWidget : public QOpenGLWidget, protected QOpenGLFunctions {
  private slots:
   void onScreenSizeChanged(int width, int height);
   void onFrameRegion(const QRect &region);
-  void onConnectionFailed(const QString &message);
 
  private:
   QRect remoteRect() const;
@@ -68,7 +78,9 @@ class VncViewerWidget : public QOpenGLWidget, protected QOpenGLFunctions {
   QVector<QRect> pendingRegions_;
   Qt::KeyboardModifiers modifiers_ = Qt::NoModifier;
   int buttonMask_ = 0;
-  QString errorText_;
+  // Bumped for every connection attempt so queued signals from a replaced
+  // VncClient cannot leak into the new session's state.
+  quint64 sessionGeneration_ = 0;
 };
 
 #endif  // VNCVIEWERWIDGET_H

@@ -33,11 +33,13 @@ void VncClient::startSession() {
   if (isRunning()) {
     return;
   }
+  stopRequested_ = false;
   running_ = true;
   start();
 }
 
 void VncClient::stop() {
+  stopRequested_ = true;
   running_ = false;
   if (isRunning()) {
     wait(static_cast<unsigned long>(kConnectTimeoutSec * 1000 + 2000));
@@ -226,19 +228,28 @@ void VncClient::run() {
 
   emit connected();
 
+  // Only a loop that ends while the session is still wanted counts as a lost
+  // connection; stop() sets stopRequested_ before running_ drops.
+  bool connectionLost = false;
   while (running_) {
     drainInputQueue();
 
     const int ready = WaitForMessage(client_, kPollTimeoutUsec);
     if (ready < 0) {
+      connectionLost = true;
       break;
     }
     if (ready > 0 && !HandleRFBServerMessage(client_)) {
+      connectionLost = true;
       break;
     }
   }
 
   teardown();
+
+  if (connectionLost && !stopRequested_) {
+    emit disconnected();
+  }
 }
 
 void VncClient::teardown() {

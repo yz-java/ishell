@@ -15,7 +15,6 @@
 #include <cstring>
 
 #include "vncclient.h"
-#include "components/messagedialog.h"
 
 namespace {
 
@@ -41,23 +40,85 @@ VncViewerWidget::VncViewerWidget(QWidget *parent, ConnectInfo info)
     : QOpenGLWidget(parent), info_(std::move(info)) {
   setMouseTracking(true);
   setFocusPolicy(Qt::StrongFocus);
+}
 
-  client_ = new VncClient(info_.hostName, info_.vncPort, info_.vncPassword, this);
-  connect(client_, &VncClient::screenSizeChanged, this,
-          &VncViewerWidget::onScreenSizeChanged);
-  connect(client_, &VncClient::frameRegionUpdated, this,
-          &VncViewerWidget::onFrameRegion);
+void VncViewerWidget::restart() {
+  // Invalidate queued signals from the previous client before tearing it down.
+  ++sessionGeneration_;
+  stop();
+
+  remoteSize_ = QSize();
+  pendingRegions_.clear();
+  textureWidth_ = 0;
+  textureHeight_ = 0;
+  buttonMask_ = 0;
+  modifiers_ = Qt::NoModifier;
+
+  const quint64 generation = sessionGeneration_;
+  client_ =
+      new VncClient(info_.hostName, info_.vncPort, info_.vncPassword, this);
+  connect(client_, &VncClient::connected, this, [this, generation]() {
+    if (generation == sessionGeneration_) {
+      emit connected();
+    }
+  });
   connect(client_, &VncClient::connectionFailed, this,
-          &VncViewerWidget::onConnectionFailed);
+          [this, generation](const QString &message) {
+            if (generation == sessionGeneration_) {
+              emit connectionFailed(message);
+            }
+          });
+  connect(client_, &VncClient::disconnected, this, [this, generation]() {
+    if (generation == sessionGeneration_) {
+      emit disconnected();
+    }
+  });
+  connect(client_, &VncClient::screenSizeChanged, this,
+          [this, generation](int width, int height) {
+            if (generation == sessionGeneration_) {
+              onScreenSizeChanged(width, height);
+            }
+          });
+  connect(client_, &VncClient::frameRegionUpdated, this,
+          [this, generation](const QRect &region) {
+            if (generation == sessionGeneration_) {
+              onFrameRegion(region);
+            }
+          });
   connect(client_, &VncClient::clipboardTextReceived, this,
           [](const QString &text) { QGuiApplication::clipboard()->setText(text); });
   client_->startSession();
+  update();
+}
+
+void VncViewerWidget::stop() {
+  releaseModifiers();
+  if (client_) {
+    client_->stop();
+    delete client_;
+    client_ = nullptr;
+  }
+  pendingRegions_.clear();
+  textureWidth_ = 0;
+  textureHeight_ = 0;
+  remoteSize_ = QSize();
+}
+
+void VncViewerWidget::sendCtrlAltDel() {
+  if (!client_) {
+    return;
+  }
+  const quint32 keys[] = {XK_Control_L, XK_Alt_L, XK_Delete};
+  for (quint32 key : keys) {
+    client_->sendKeyEvent(key, true);
+  }
+  for (int i = 2; i >= 0; --i) {
+    client_->sendKeyEvent(keys[i], false);
+  }
 }
 
 VncViewerWidget::~VncViewerWidget() {
-  if (client_) {
-    client_->stop();
-  }
+  stop();
   cleanupGL();
 }
 
@@ -276,11 +337,6 @@ void VncViewerWidget::onFrameRegion(const QRect &region) {
   }
   pendingRegions_.append(region);
   update();
-}
-
-void VncViewerWidget::onConnectionFailed(const QString &message) {
-  errorText_ = message;
-  MessageDialog::warning(this, tr("VNC 连接失败"), message);
 }
 
 QPoint VncViewerWidget::mapToRemote(const QPoint &pos) const {

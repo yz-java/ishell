@@ -1,4 +1,4 @@
-﻿#include "sftpdialog.h"
+#include "sftpdialog.h"
 
 #ifdef WIN32
 #pragma execution_character_set("utf-8")
@@ -147,7 +147,8 @@ void SftpDialog::sftpConnect() {
   connect(folderItemWidget, &FolderItemWidget::directoryChanged, this,
           &SftpDialog::syncTreeToPath, Qt::QueuedConnection);
   statusOverlay_->raise();
-  statusOverlay_->showConnecting(connectionLabel());
+  statusOverlay_->showConnecting(connectionLabel(),
+                                 tr("正在建立 SFTP 会话，请稍候…"));
 
   SFTPClient *client = sftpClient;
   QPointer<SFTPClient> clientGuard(client);

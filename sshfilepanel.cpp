@@ -99,7 +99,8 @@ void SshFilePanel::createClient() {
           });
 
   overlay_->raise();
-  overlay_->showConnecting(connectionLabel());
+  overlay_->showConnecting(connectionLabel(),
+                           tr("正在建立 SSH 文件管理会话，请稍候…"));
   client_->start();
 }
 

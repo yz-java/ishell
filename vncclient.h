@@ -43,6 +43,10 @@ class VncClient : public QThread {
  signals:
   void connected();
   void connectionFailed(const QString &message);
+  // Emitted from the RFB thread when an established session ends on its own
+  // (server closed the connection or the network failed).  Intentional stop()
+  // calls do not emit it.
+  void disconnected();
   void screenSizeChanged(int width, int height);
   void frameRegionUpdated(const QRect &region);
   void clipboardTextReceived(const QString &text);
@@ -73,6 +77,7 @@ class VncClient : public QThread {
   QSize framebufferSize_;
 
   std::atomic<bool> running_{false};
+  std::atomic<bool> stopRequested_{false};
   rfbClient *client_ = nullptr;
 };
 

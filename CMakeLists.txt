@@ -1,12 +1,4 @@
 cmake_minimum_required(VERSION 3.5)
-if(WIN32)
-  set(CMAKE_TOOLCHAIN_FILE D:/vcpkg/scripts/buildsystems/vcpkg.cmake)
-elseif(APPLE)
-  set(CMAKE_TOOLCHAIN_FILE /Users/yangzhao/Desktop/my_project/vcpkg/scripts/buildsystems/vcpkg.cmake)
-elseif(UNIX)
- set(CMAKE_TOOLCHAIN_FILE /home/yangzhao/project/vcpkg/scripts/buildsystems/vcpkg.cmake)
-endif(WIN32)
-
 project(ishell)
 
 # 版本号：命令行 -DISHELL_VERSION=... 或环境变量 ISHELL_VERSION 优先；
@@ -58,10 +50,16 @@ set(CMAKE_AUTORCC ON)
 set(CMAKE_CXX_STANDARD 11)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-# set(CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH} "${CMAKE_SOURCE_DIR}/cmake/Modules/")
 
-find_package(QT NAMES Qt6 Qt5 COMPONENTS Widgets Concurrent Sql Network OpenGL SerialPort REQUIRED)
-find_package(Qt${QT_VERSION_MAJOR} COMPONENTS Widgets Concurrent Sql Network OpenGL SerialPort REQUIRED)
+# 需要 VNC 时配置 -DWITH_LIBVNCSERVER=ON；
+# 需要 RDP 时配置 -DWITH_FREERDP=ON。
+option(WITH_LIBVNCSERVER
+       "Enable VNC support (requires LibVNCServer)" ON)
+option(WITH_FREERDP
+       "Enable RDP support (requires FreeRDP 3 and WinPR)" ON)
+
+find_package(QT NAMES Qt6 Qt5 COMPONENTS Widgets Concurrent Sql Network SerialPort REQUIRED)
+find_package(Qt${QT_VERSION_MAJOR} COMPONENTS Widgets Concurrent Sql Network SerialPort REQUIRED)
 
 add_subdirectory(terminal)
 
@@ -74,26 +72,69 @@ ELSEIF (APPLE)
 ELSEIF (UNIX)
   MESSAGE(STATUS "Now is UNIX-like OS's.")
   set(target_link_libraries_flags )
-  list(APPEND target_link_libraries_flags "pthread" "X11" "-lXext" "-lXcursor" "rt")
+  list(APPEND target_link_libraries_flags "pthread" "rt")
 ENDIF ()
 
 find_package(OpenSSL REQUIRED)
-# find_package(SDL2 REQUIRED)
-# message(STATUS "SDL2_INCLUDE_DIR ==> ${SDL2_INCLUDE_DIRS}")
-# message(STATUS "SDL2_LIBRARIES ==> ${SDL2_LIBRARIES}")
-# include_directories(${SDL2_INCLUDE_DIRS})
-# link_libraries(${SDL2_LIBRARIES})
-
 
 find_package(Libssh2 CONFIG REQUIRED)
-#include_directories(${Libssh2_INCLUDE_DIR})
-#link_directories(${Libssh2_LIBRARY_DIR})
-message(STATUS "Libssh2_INCLUDE_DIR ==> ${Libssh2_INCLUDE_DIRS}")
-message(STATUS "Libssh2_LIBRARY_DIR ==> ${Libssh2_LIBRARIES}")
 
-find_package(LibVNCServer CONFIG REQUIRED)
+if(WITH_LIBVNCSERVER)
+  find_package(LibVNCServer CONFIG REQUIRED)
+  message(STATUS "VNC support: enabled (LibVNCServer)")
+else()
+  message(STATUS "VNC support: disabled "
+                 "(use -DWITH_LIBVNCSERVER=ON to enable)")
+endif()
+
+if(WITH_FREERDP)
+  find_package(FreeRDP CONFIG REQUIRED)
+  find_package(WinPR CONFIG REQUIRED)
+  get_filename_component(_freerdp_prefix
+                         "${FreeRDP_DIR}/../.." ABSOLUTE)
+  find_library(FREERDP_CLIENT_LIBRARY
+               NAMES freerdp-client3 freerdp-client2
+               HINTS "${_freerdp_prefix}/lib")
+  if(NOT FREERDP_CLIENT_LIBRARY)
+    message(FATAL_ERROR
+            "已启用 WITH_FREERDP，但找不到 freerdp-client3 / "
+            "freerdp-client2 库")
+  endif()
+  message(STATUS "RDP support: enabled (FreeRDP "
+                 "${FreeRDP_VERSION_MAJOR}.${FreeRDP_VERSION_MINOR}."
+                 "${FreeRDP_VERSION_REVISION})")
+else()
+  message(STATUS "RDP support: disabled "
+                 "(use -DWITH_FREERDP=ON to enable)")
+endif()
 
 FILE(GLOB SRC_LIST_CPP *.c *.cpp *.h components/*.h)
+
+# VNC 实现依赖 rfbclient，关闭时不要把相关源码加进目标。
+if(NOT WITH_LIBVNCSERVER)
+  foreach(_vnc_source
+          vncclient.cpp
+          vncclient.h
+          vncconsole.cpp
+          vncconsole.h
+          vncviewerwidget.cpp
+          vncviewerwidget.h)
+    list(REMOVE_ITEM SRC_LIST_CPP "${PROJECT_SOURCE_DIR}/${_vnc_source}")
+  endforeach()
+endif()
+
+# RDP 实现依赖 FreeRDP；关闭时不要把相关源码加进目标。
+if(NOT WITH_FREERDP)
+  foreach(_rdp_source
+          rdpclient.cpp
+          rdpclient.h
+          rdpviewerwidget.cpp
+          rdpviewerwidget.h
+          rdpconsole.cpp
+          rdpconsole.h)
+    list(REMOVE_ITEM SRC_LIST_CPP "${PROJECT_SOURCE_DIR}/${_rdp_source}")
+  endforeach()
+endif()
 
 file(GLOB_RECURSE QRC_SOURCE_FILES ${PROJECT_SOURCE_DIR}/*.qrc)
 
@@ -103,28 +144,21 @@ AUX_SOURCE_DIRECTORY(${PROJECT_SOURCE_DIR}/components SRC_LIST_CPP)
 AUX_SOURCE_DIRECTORY(${PROJECT_SOURCE_DIR}/db SRC_LIST_CPP)
 AUX_SOURCE_DIRECTORY(${PROJECT_SOURCE_DIR}/utils SRC_LIST_CPP)
 
-find_package(OpenGL REQUIRED)
-list(APPEND target_link_libraries_flags "LibVNCServer::vncclient")
-if(APPLE)
-    list(APPEND target_link_libraries_flags "-framework OpenGL")
-elseif(UNIX)
-    list(APPEND target_link_libraries_flags "GL")
+if(WITH_LIBVNCSERVER OR WITH_FREERDP)
+  find_package(Qt${QT_VERSION_MAJOR} COMPONENTS OpenGL REQUIRED)
+  find_package(OpenGL REQUIRED)
+  if(APPLE)
+      list(APPEND target_link_libraries_flags "-framework OpenGL")
+  elseif(UNIX)
+      list(APPEND target_link_libraries_flags "GL")
+  endif()
+endif()
+
+if(WITH_LIBVNCSERVER)
+  list(APPEND target_link_libraries_flags "LibVNCServer::vncclient")
 endif()
 
 message(STATUS "target_link_libraries_flags ==> ${target_link_libraries_flags}")
-if(APPLE)
-elseif(UNIX)
-  # find_package(FreeRDP CONFIG REQUIRED)
-  # message(STATUS "FreeRDP_INCLUDE_DIR is ${FreeRDP_INCLUDE_DIR}")
-  # include_directories(${FreeRDP_INCLUDE_DIR})
-  # link_libraries(freerdp3)
-  # find_package(WinPR CONFIG REQUIRED)
-  # message(STATUS "WinPR_INCLUDE_DIR is ${WinPR_INCLUDE_DIR}")
-  # include_directories(${WinPR_INCLUDE_DIR})
-  # link_libraries(winpr3)
-  # list(APPEND SRC_LIST_CPP xfree-rdp/xf_client.h xfree-rdp/xfreerdp.h)
-  # aux_source_directory(${PROJECT_SOURCE_DIR}/xfree-rdp SRC_LIST_CPP)
-endif()
 
 if(CMAKE_BUILD_TYPE STREQUAL "Release")
     add_definitions(-DQT_NO_DEBUG_OUTPUT)
@@ -145,10 +179,14 @@ target_compile_definitions(${PROJECT_NAME} PRIVATE
 if(WIN32)
   target_compile_definitions(${PROJECT_NAME} PRIVATE  WIN32_LEAN_AND_MEAN)
 endif()
-# if(FreeRDP_FOUND)
-# message(STATUS "support xfreerdp")
-# target_compile_definitions(${PROJECT_NAME} PRIVATE  XFREE_RDP)
-# endif()
+
+if(WITH_LIBVNCSERVER)
+  target_compile_definitions(${PROJECT_NAME} PRIVATE WITH_LIBVNCSERVER)
+endif()
+
+if(WITH_FREERDP)
+  target_compile_definitions(${PROJECT_NAME} PRIVATE WITH_FREERDP)
+endif()
 
 set_target_properties(${PROJECT_NAME} PROPERTIES BUILD_RPATH "$ORIGIN/lib")
 
@@ -160,13 +198,34 @@ target_link_libraries(
   Qt${QT_VERSION_MAJOR}::Sql
   Qt${QT_VERSION_MAJOR}::Network
   Qt${QT_VERSION_MAJOR}::Concurrent
-  Qt${QT_VERSION_MAJOR}::OpenGL
   Qt${QT_VERSION_MAJOR}::SerialPort
-  # $<IF:$<TARGET_EXISTS:Libssh2::libssh2_shared>,Libssh2::libssh2_shared,Libssh2::libssh2_static>
   libssh2::libssh2
   OpenSSL::SSL OpenSSL::Crypto
   ishell_terminal
   ${target_link_libraries_flags}
 )
+
+if(WITH_LIBVNCSERVER OR WITH_FREERDP)
+  target_link_libraries(${PROJECT_NAME} PRIVATE Qt${QT_VERSION_MAJOR}::OpenGL)
+endif()
+
+if(WITH_FREERDP)
+  # vcpkg 的静态 FreeRDP 带 LTO，gold 链接器处理这类库时会缺 __cpu_model；
+  # 这里固定用 bfd 链接 ishell。只对 GNU/Linux 生效，不影响其他平台。
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND
+     CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    set_property(TARGET ${PROJECT_NAME} APPEND_STRING
+                 PROPERTY LINK_FLAGS " -fuse-ld=bfd")
+  endif()
+  target_link_libraries(${PROJECT_NAME} PRIVATE
+    -Wl,--start-group
+    freerdp
+    winpr
+    rdpsnd-common
+    remdesk-common
+    ${FREERDP_CLIENT_LIBRARY}
+    -Wl,--end-group
+  )
+endif()
 
 

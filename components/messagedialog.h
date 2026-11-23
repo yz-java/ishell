@@ -81,7 +81,6 @@ class MessageDialog : public QDialog {
 
  protected:
   void showEvent(QShowEvent *event) override;
-  void resizeEvent(QResizeEvent *event) override;
   bool eventFilter(QObject *watched, QEvent *event) override;
   void accept() override;
   void reject() override;
@@ -93,7 +92,6 @@ class MessageDialog : public QDialog {
   int updateContentWidth();
   void updateBodyHeight();
   int maxBodyHeight() const;
-  void updateWindowMask();
   void applyConfirmStyle();
   void onConfirmClicked();
   void onCancelClicked();
@@ -112,7 +110,6 @@ class MessageDialog : public QDialog {
   bool destructive = false;
   bool customConfirmText = false;
   bool customCancelText = false;
-  bool useWindowMask = false;
   bool positioned = false;
   bool dragging = false;
   QPoint dragOffset;
