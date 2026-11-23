@@ -217,15 +217,28 @@ if(WITH_FREERDP)
     set_property(TARGET ${PROJECT_NAME} APPEND_STRING
                  PROPERTY LINK_FLAGS " -fuse-ld=bfd")
   endif()
-  target_link_libraries(${PROJECT_NAME} PRIVATE
-    -Wl,--start-group
-    freerdp
-    winpr
-    rdpsnd-common
-    remdesk-common
-    ${FREERDP_CLIENT_LIBRARY}
-    -Wl,--end-group
-  )
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # Linux 下 FreeRDP 以静态库形式提供，各组件互相引用，需要用 --start-group
+    # 让链接器反复解析直到符号收敛。
+    target_link_libraries(${PROJECT_NAME} PRIVATE
+      -Wl,--start-group
+      freerdp
+      winpr
+      rdpsnd-common
+      remdesk-common
+      ${FREERDP_CLIENT_LIBRARY}
+      -Wl,--end-group
+    )
+  else()
+    # Windows / macOS 的 vcpkg 包是动态库：rdpsnd-common、remdesk-common 已经
+    # 编进 freerdp3.dll，没有独立的导入库；-Wl,--start-group 是 GNU ld 专有参数，
+    # 传给 MSVC 只会得到 LNK4044 警告并被忽略。这里直接链接导入目标即可。
+    target_link_libraries(${PROJECT_NAME} PRIVATE
+      freerdp
+      winpr
+      ${FREERDP_CLIENT_LIBRARY}
+    )
+  endif()
 endif()
 
 
