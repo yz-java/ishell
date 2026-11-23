@@ -291,6 +291,9 @@ void FolderItemWidget::connectClient() {
             if (normalizeRemotePath(dirPath) != currentDirPath) {
               return;
             }
+            // 下次成功加载同一目录时仍要通知左侧目录树，避免失败后
+            // 再跳回该目录时选中状态不恢复。
+            notifiedDirPath.clear();
             MessageDialog::warning(this, tr("错误"), message);
           });
 
@@ -760,6 +763,12 @@ void FolderItemWidget::onDirectoryLoaded(
   treeView->setSortingEnabled(true);
   treeView->sortItems(treeView->header()->sortIndicatorSection(),
                       treeView->header()->sortIndicatorOrder());
+
+  // 刷新同一目录时不重复通知，避免左侧目录树把用户刚收起的节点又展开。
+  if (normalized != notifiedDirPath) {
+    notifiedDirPath = normalized;
+    emit directoryChanged(normalized);
+  }
 }
 
 QTreeWidgetItem *FolderItemWidget::createFileItem(QTreeWidgetItem *parent,

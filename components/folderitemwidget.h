@@ -61,6 +61,11 @@ class FolderItemWidget : public QWidget {
   static QTreeWidgetItem *createFileItem(QTreeWidgetItem *parent,
                                          const FileInfo_S &info);
 
+ signals:
+  // 当前目录已成功切换（刷新同一目录不会重复发出）。独立文件管理页签
+  // 据此把左侧目录树展开并选中到当前目录。
+  void directoryChanged(const QString &dirPath);
+
  private:
   // 传输任务状态；传输列表里每一行对应一个任务。
   enum TransferState {
@@ -151,6 +156,8 @@ class FolderItemWidget : public QWidget {
   SFTPClient *sftpClient = nullptr;
 
   QString currentDirPath = QStringLiteral("/");
+  // 上一次发出 directoryChanged 的目录，用来过滤刷新产生的重复信号。
+  QString notifiedDirPath;
   FileOption fileOption = FileOption::DEFAULT;
   TransferProtocol transferProtocol_ = TransferProtocol::Sftp;
 
