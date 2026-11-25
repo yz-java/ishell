@@ -211,11 +211,26 @@ endif()
 
 if(WITH_FREERDP)
   # vcpkg 的静态 FreeRDP 带 LTO，gold 链接器处理这类库时会缺 __cpu_model；
-  # 这里固定用 bfd 链接 ishell。只对 GNU/Linux 生效，不影响其他平台。
+  # 这里固定用 bfd 链接 ishell。bfd 默认串行跑 LTO 后端，一次链接要 20s 以上；
+  # -flto=auto 让 GCC 把 LTO 后端按 CPU 数并行编译，通常能压到 3s 左右。
+  # 只对 GNU/Linux 生效，不影响其他平台。
   if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND
      CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    if(NOT CMAKE_CXX_COMPILER_VERSION VERSION_LESS 10)
+      set(ISHELL_LTO_JOBS_FLAG "-flto=auto")
+    else()
+      # 老版本 GCC 没有 -flto=auto，退回按 CPU 数指定并行度。
+      include(ProcessorCount)
+      ProcessorCount(ISHELL_LTO_JOBS)
+      if(ISHELL_LTO_JOBS GREATER 0)
+        set(ISHELL_LTO_JOBS_FLAG "-flto=${ISHELL_LTO_JOBS}")
+      else()
+        set(ISHELL_LTO_JOBS_FLAG "")
+      endif()
+    endif()
     set_property(TARGET ${PROJECT_NAME} APPEND_STRING
-                 PROPERTY LINK_FLAGS " -fuse-ld=bfd")
+                 PROPERTY LINK_FLAGS
+                 " -fuse-ld=bfd ${ISHELL_LTO_JOBS_FLAG}")
   endif()
   if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # Linux 下 FreeRDP 以静态库形式提供，各组件互相引用，需要用 --start-group

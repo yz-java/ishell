@@ -491,44 +491,56 @@ QToolButton#sidebarIconButton:pressed {
     background-color: #dbeafe;
 }
 
-/* 资产/分组操作栏：选中后直接点按钮，不强制右键 */
-QWidget#assetActionBar {
+/* 完整资产管理窗口与侧边栏：右键资产行弹出的快捷操作浮层。
+   外观与悬停提示一致：白底、1px 浅灰描边、圆角。 */
+QWidget#assetQuickOverlay {
     background: transparent;
 }
 
-QToolButton#assetActionButton {
+QFrame#assetQuickCard {
+    background-color: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+}
+
+QLabel#assetQuickTitle {
+    color: #0f172a;
+    font-size: 13px;
+    font-weight: 600;
+    padding-left: 4px;
+}
+
+QLabel#assetQuickSubtitle {
+    color: #94a3b8;
+    font-size: 11px;
+    padding-left: 4px;
+}
+
+QFrame#assetQuickSeparator {
+    background-color: #eef2f7;
+    border: none;
+}
+
+QWidget#assetQuickAction {
     background-color: transparent;
-    color: #334155;
     border: 1px solid transparent;
     border-radius: 6px;
-    padding: 2px 6px;
 }
 
-QToolButton#assetActionButton:hover:enabled {
+QWidget#assetQuickAction:hover:enabled {
     background-color: #eff6ff;
+}
+
+QWidget#assetQuickAction:focus {
     border-color: #bfdbfe;
-    color: #1d4ed8;
 }
 
-QToolButton#assetActionButton:pressed:enabled {
-    background-color: #dbeafe;
+QLabel#assetQuickActionText {
+    font-size: 12px;
 }
 
-QToolButton#assetActionButton:disabled {
-    color: #94a3b8;
-}
-
-QToolButton#assetActionButton[danger="true"]:enabled {
-    color: #b91c1c;
-}
-
-QToolButton#assetActionButton[danger="true"]:hover:enabled {
+QWidget#assetQuickAction[danger="true"]:hover:enabled {
     background-color: #fef2f2;
-    border-color: #fecaca;
-}
-
-QToolButton#assetActionButton[danger="true"]:pressed:enabled {
-    background-color: #fee2e2;
 }
 
 /* 侧边栏分组行右侧的“新增连接”按钮 */

@@ -6,8 +6,6 @@
 #include <QTreeWidgetItem>
 
 class QLineEdit;
-class QToolButton;
-class QVBoxLayout;
 
 #include "backupandrecoverydialog.h"
 #include "common.h"
@@ -40,11 +38,12 @@ class ConnectManagerUI : public QWidget {
   void applyFilter(const QString &text);
   bool filterItem(QTreeWidgetItem* item, const QString &needle);
 
-  // 选中资产/分组后，用树上方可见的操作栏直接执行常用操作，
-  // 不再强制先右键。常用操作用按钮，其余收进“更多”菜单。
-  void setupActionBar(QVBoxLayout* layout);
-  void updateActionBar();
-  QTreeWidgetItem* currentTreeItem() const;
+  // 右键资产/分组行时，在鼠标旁弹出一个与悬停提示同款（白底、细边框、
+  // 圆角）的快捷操作浮层，取代旧右键菜单和侧边栏操作栏。
+  void showQuickActions(QTreeWidgetItem* item, const QPoint& globalPos);
+  void hideQuickActions();
+  // 浮层显示期间临时挂在 qApp 上：点击浮层外任意位置或按 Esc 关闭。
+  bool eventFilter(QObject* watched, QEvent* event) override;
 
   void openItemConnection(QTreeWidgetItem* item);
   void openItemSsh(QTreeWidgetItem* item);
@@ -54,20 +53,12 @@ class ConnectManagerUI : public QWidget {
   void editItem(QTreeWidgetItem* item);
   void deleteItem(QTreeWidgetItem* item);
   void copyItem(QTreeWidgetItem* item);
-  // 右键菜单和操作栏“更多”共用的菜单入口。
-  void showItemMenu(QTreeWidgetItem* item, const QPoint& globalPos);
 
   //  Ui::ConnectManagerUI* ui;
   Mode mode_ = Mode::Full;
   QLineEdit* searchEdit_ = nullptr;
-  QToolButton* sshAction_ = nullptr;
-  QToolButton* vncAction_ = nullptr;
-  QToolButton* rdpAction_ = nullptr;
-  QToolButton* fileAction_ = nullptr;
-  QToolButton* editAction_ = nullptr;
-  QToolButton* deleteAction_ = nullptr;
-  QToolButton* copyAction_ = nullptr;
-  QToolButton* moreAction_ = nullptr;
+  // 右键快捷操作浮层（延迟创建），完整窗口和侧边栏共用。
+  QWidget* quickActions_ = nullptr;
   QTreeWidgetItem* rootItem = nullptr;
   QTreeWidget* treeView = nullptr;
   BackupAndRecoveryDialog* backupAndRecoveryDialog;
@@ -94,7 +85,7 @@ class ConnectManagerUI : public QWidget {
   void refreshTreeWidget();
 
  private slots:
-  void popMenu(const QPoint& p);
+  void showContextActions(const QPoint& p);
 
  signals:
   void openSSHConnect(ConnectInfo connectInfo);

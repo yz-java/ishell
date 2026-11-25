@@ -110,7 +110,7 @@ void showAboutDialog(QWidget *parent) {
       "<b>VNC 远控</b>：原生 RFB + OpenGL 渲染，支持页签、"
       "独立窗口与全屏切换。</li>"
       "<li style=\"margin-bottom:4px;line-height:145%;\">"
-      "<b>资产管理</b>：分组树、搜索、右键菜单，以及 AES-256-GCM "
+      "<b>资产管理</b>：分组树、搜索、右键快捷操作，以及 AES-256-GCM "
       "加密备份与恢复。</li>"
       "</ul>"
       "<p style=\"margin:12px 0 0 0;line-height:150%;\">"

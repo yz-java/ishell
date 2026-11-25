@@ -1,18 +1,25 @@
 #include "connectmanagerui.h"
 
 #include <QAbstractItemView>
-#include <QAction>
-#include <QGridLayout>
+#include <QApplication>
+#include <QCursor>
+#include <QFontMetrics>
+#include <QFrame>
+#include <QGraphicsDropShadowEffect>
 #include <QHBoxLayout>
-#include <QLayout>
-#include <QSizePolicy>
 #include <QHeaderView>
+#include <QHideEvent>
+#include <QKeyEvent>
 #include <QLabel>
+#include <QLayout>
 #include <QLineEdit>
-#include <QMenu>
-#include <QMovie>
+#include <QMouseEvent>
+#include <QScrollBar>
+#include <QSizePolicy>
 #include <QToolButton>
 #include <QVBoxLayout>
+
+#include <functional>
 
 #include "connecteditui.h"
 #include "db/connectdao.h"
@@ -30,110 +37,6 @@ bool confirmDelete(QWidget *parent, const QString &title,
   return MessageDialog::confirm(parent, title, text, QStringLiteral("删除"),
                                 QStringLiteral("取消"), true);
 }
-
-// 侧边栏操作栏使用流式布局：按钮按可用宽度自动换行，宽度足够时保持一行。
-class FlowLayout : public QLayout {
- public:
-  explicit FlowLayout(QWidget *parent = nullptr, int horizontalSpacing = 2,
-                      int verticalSpacing = 2)
-      : QLayout(parent),
-        hSpace(horizontalSpacing),
-        vSpace(verticalSpacing) {}
-
-  ~FlowLayout() override {
-    while (QLayoutItem *item = takeAt(0)) {
-      delete item;
-    }
-  }
-
-  void addItem(QLayoutItem *item) override { items.append(item); }
-  int count() const override { return items.size(); }
-  QLayoutItem *itemAt(int index) const override {
-    return items.value(index);
-  }
-  QLayoutItem *takeAt(int index) override {
-    if (index < 0 || index >= items.size()) {
-      return nullptr;
-    }
-    return items.takeAt(index);
-  }
-  Qt::Orientations expandingDirections() const override { return {}; }
-  bool hasHeightForWidth() const override { return true; }
-  int heightForWidth(int width) const override {
-    return doLayout(QRect(0, 0, width, 0), true);
-  }
-  void setGeometry(const QRect &rect) override {
-    QLayout::setGeometry(rect);
-    doLayout(rect, false);
-  }
-  QSize sizeHint() const override {
-    QSize size;
-    int width = 0;
-    for (QLayoutItem *item : items) {
-      const QSize itemSize = item->sizeHint();
-      size = size.expandedTo(itemSize);
-      width += itemSize.width() + hSpace;
-    }
-    if (!items.isEmpty()) {
-      width -= hSpace;
-    }
-    size.setWidth(width);
-    return size;
-  }
-  QSize minimumSize() const override {
-    QSize size;
-    for (QLayoutItem *item : items) {
-      size = size.expandedTo(item->minimumSize());
-    }
-    return size;
-  }
-
- private:
-  int doLayout(const QRect &rect, bool testOnly) const {
-    int x = rect.x();
-    int y = rect.y();
-    int lineHeight = 0;
-    const int right = rect.x() + rect.width();
-
-    for (QLayoutItem *item : items) {
-      const QSize hint = item->sizeHint();
-      if (x + hint.width() > right && lineHeight > 0) {
-        x = rect.x();
-        y += lineHeight + vSpace;
-        lineHeight = 0;
-      }
-      if (!testOnly) {
-        item->setGeometry(QRect(QPoint(x, y), hint));
-      }
-      x += hint.width() + hSpace;
-      lineHeight = qMax(lineHeight, hint.height());
-    }
-    return y + lineHeight - rect.y();
-  }
-
-  QList<QLayoutItem *> items;
-  int hSpace = 2;
-  int vSpace = 2;
-};
-
-// 带流式布局的操作栏容器：父布局按 heightForWidth 给它分配所需高度。
-class FlowBar : public QWidget {
- public:
-  explicit FlowBar(QWidget *parent = nullptr)
-      : QWidget(parent), flow(new FlowLayout(this)) {}
-
-  FlowLayout *flowLayout() const { return flow; }
-
-  bool hasHeightForWidth() const override { return true; }
-  int heightForWidth(int width) const override {
-    return flow->heightForWidth(width);
-  }
-  QSize sizeHint() const override { return flow->sizeHint(); }
-  QSize minimumSizeHint() const override { return flow->minimumSize(); }
-
- private:
-  FlowLayout *flow;
-};
 
 QToolButton *createSidebarButton(const QString &iconPath,
                                  const QString &tooltip, QWidget *parent) {
@@ -198,29 +101,9 @@ QToolButton *createRowActionButton(const QString &iconPath,
   return button;
 }
 
-// 资产/分组的直接操作按钮：侧边栏用纯图标，完整窗口用图标 + 文字。
-QToolButton *createActionButton(const QString &text, const QString &iconPath,
-                                bool compact, QWidget *parent) {
-  QToolButton *button = new QToolButton(parent);
-  button->setObjectName(QStringLiteral("assetActionButton"));
-  button->setText(text);
-  button->setIcon(QIcon(iconPath));
-  button->setIconSize(QSize(16, 16));
-  button->setToolTip(text);
-  button->setAutoRaise(true);
-  button->setCursor(Qt::PointingHandCursor);
-  if (compact) {
-    button->setToolButtonStyle(Qt::ToolButtonIconOnly);
-    button->setFixedSize(30, 30);
-  } else {
-    button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    button->setMinimumHeight(30);
-  }
-  return button;
-}
-
-QToolButton *createQuickAction(const QString &text, const QString &iconPath,
-                               QWidget *parent) {
+// 完整窗口顶部的三个大按钮：新建组 / 备份、恢复 / 刷新。
+QToolButton *createPageAction(const QString &text, const QString &iconPath,
+                              QWidget *parent) {
   QToolButton *button = new QToolButton(parent);
   button->setObjectName(QStringLiteral("quickAction"));
   button->setText(text);
@@ -231,6 +114,221 @@ QToolButton *createQuickAction(const QString &text, const QString &iconPath,
   button->setFixedSize(118, 82);
   return button;
 }
+
+// 快捷操作浮层里的一项：图标 + 文字，整行可点击。
+struct QuickActionSpec {
+  QString text;
+  QString iconPath;
+  QString tooltip;
+  bool danger = false;
+  std::function<void()> handler;
+};
+
+// 普通 QToolButton 会把“图标 + 文字”居中，这里用自绘容器让文字左对齐，
+// 视觉上更接近系统菜单项，同时保留悬停高亮和禁用态。
+class QuickActionButton : public QWidget {
+ public:
+  QuickActionButton(const QuickActionSpec &spec, QWidget *parent)
+      : QWidget(parent), handler_(spec.handler) {
+    setObjectName(QStringLiteral("assetQuickAction"));
+    setAttribute(Qt::WA_StyledBackground, true);
+    setAttribute(Qt::WA_Hover, true);
+    setCursor(Qt::PointingHandCursor);
+    setFocusPolicy(Qt::TabFocus);
+    setProperty("danger", spec.danger);
+    setAccessibleName(spec.text);
+    // 文字已经说明了动作，不再叠一层原生悬停提示，避免提示窗盖住浮层。
+    if (!spec.tooltip.isEmpty()) {
+      setAccessibleDescription(spec.tooltip);
+    }
+    setFixedHeight(32);
+
+    QHBoxLayout *layout = new QHBoxLayout(this);
+    layout->setContentsMargins(10, 0, 10, 0);
+    layout->setSpacing(8);
+
+    QLabel *iconLabel = new QLabel(this);
+    iconLabel->setFixedSize(16, 16);
+    iconLabel->setPixmap(QIcon(spec.iconPath).pixmap(16, 16));
+    iconLabel->setAttribute(Qt::WA_TransparentForMouseEvents);
+    layout->addWidget(iconLabel);
+
+    textLabel_ = new QLabel(spec.text, this);
+    textLabel_->setObjectName(QStringLiteral("assetQuickActionText"));
+    textLabel_->setAttribute(Qt::WA_TransparentForMouseEvents);
+    danger_ = spec.danger;
+    updateTextColor(false);
+    layout->addWidget(textLabel_);
+    layout->addStretch(1);
+  }
+
+ protected:
+  bool event(QEvent *event) override {
+    // 悬停时文字变蓝（危险操作保持红色）。Qt 的样式表在“祖先:hover +
+    // 后代”组合下会把颜色当成无条件命中，这里直接按状态改调色板。
+    if (event->type() == QEvent::Enter) {
+      updateTextColor(true);
+    } else if (event->type() == QEvent::Leave) {
+      updateTextColor(false);
+    }
+    return QWidget::event(event);
+  }
+
+  void mousePressEvent(QMouseEvent *event) override {
+    if (event->button() == Qt::LeftButton) {
+      event->accept();
+      return;
+    }
+    QWidget::mousePressEvent(event);
+  }
+
+  void mouseReleaseEvent(QMouseEvent *event) override {
+    if (event->button() == Qt::LeftButton && rect().contains(event->pos()) &&
+        isEnabled()) {
+      if (handler_) {
+        handler_();
+      }
+      event->accept();
+      return;
+    }
+    QWidget::mouseReleaseEvent(event);
+  }
+
+  void keyPressEvent(QKeyEvent *event) override {
+    if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter ||
+        event->key() == Qt::Key_Space) {
+      if (handler_) {
+        handler_();
+      }
+      event->accept();
+      return;
+    }
+    QWidget::keyPressEvent(event);
+  }
+
+ private:
+  void updateTextColor(bool hovered) {
+    QPalette palette = textLabel_->palette();
+    QColor color(QStringLiteral("#334155"));
+    if (danger_) {
+      color = QColor(QStringLiteral("#b91c1c"));
+    } else if (hovered) {
+      color = QColor(QStringLiteral("#1d4ed8"));
+    }
+    palette.setColor(QPalette::WindowText, color);
+    textLabel_->setPalette(palette);
+  }
+
+  std::function<void()> handler_;
+  QLabel *textLabel_ = nullptr;
+  bool danger_ = false;
+};
+
+// 与悬停提示同款的浮层：白底、1px 浅灰描边、圆角，外面再加一层柔和阴影。
+// 作为 ConnectManagerUI 的子控件实现（而不是独立弹窗），这样双击资产时
+// 第二次单击仍然落在树控件上，“双击直接打开连接”不会被浮层抢走。
+class QuickActionPopup : public QWidget {
+ public:
+  explicit QuickActionPopup(QWidget *parent) : QWidget(parent) {
+    setObjectName(QStringLiteral("assetQuickOverlay"));
+    setFixedWidth(240);
+    contentWidth_ = 204;
+
+    QVBoxLayout *outer = new QVBoxLayout(this);
+    outer->setContentsMargins(12, 8, 12, 14);
+    outer->setSpacing(0);
+
+    card_ = new QFrame(this);
+    card_->setObjectName(QStringLiteral("assetQuickCard"));
+    card_->setAttribute(Qt::WA_StyledBackground, true);
+    QGraphicsDropShadowEffect *shadow = new QGraphicsDropShadowEffect(card_);
+    shadow->setBlurRadius(28);
+    shadow->setOffset(0, 6);
+    shadow->setColor(QColor(15, 23, 42, 40));
+    card_->setGraphicsEffect(shadow);
+    outer->addWidget(card_);
+
+    body_ = new QVBoxLayout(card_);
+    body_->setContentsMargins(6, 8, 6, 8);
+    body_->setSpacing(1);
+    hide();
+  }
+
+  // 浮层关闭时通知外层移除 qApp 事件过滤器。
+  std::function<void()> dismissed;
+
+  // 侧边栏比完整窗口窄，浮层跟着收窄，避免被侧边栏边缘裁掉。
+  void fitToWidth(int parentWidth) {
+    const int popupWidth = qBound(196, parentWidth - 12, 240);
+    setFixedWidth(popupWidth);
+    contentWidth_ = popupWidth - 36;  // 左右阴影 24 + 卡片内边距 12
+  }
+
+  void setContent(const QString &title, const QString &subtitle,
+                  const QList<QuickActionSpec> &actions) {
+    while (QLayoutItem *item = body_->takeAt(0)) {
+      delete item->widget();
+      delete item;
+    }
+
+    QLabel *titleLabel = new QLabel(card_);
+    titleLabel->setObjectName(QStringLiteral("assetQuickTitle"));
+    titleLabel->setFixedWidth(contentWidth_);
+    titleLabel->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    titleLabel->setText(QFontMetrics(titleLabel->font())
+                            .elidedText(title, Qt::ElideMiddle, contentWidth_));
+    body_->addWidget(titleLabel);
+
+    if (!subtitle.isEmpty()) {
+      QLabel *subtitleLabel = new QLabel(card_);
+      subtitleLabel->setObjectName(QStringLiteral("assetQuickSubtitle"));
+      subtitleLabel->setFixedWidth(contentWidth_);
+      subtitleLabel->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+      subtitleLabel->setText(QFontMetrics(subtitleLabel->font())
+                                 .elidedText(subtitle, Qt::ElideMiddle,
+                                             contentWidth_));
+      body_->addWidget(subtitleLabel);
+    }
+
+    body_->addSpacing(4);
+    QFrame *separator = new QFrame(card_);
+    separator->setObjectName(QStringLiteral("assetQuickSeparator"));
+    separator->setFixedHeight(1);
+    body_->addWidget(separator);
+    body_->addSpacing(4);
+
+    for (QuickActionSpec action : actions) {
+      // 先收起浮层再执行动作：删除、编辑等会弹新窗口或刷新树。
+      const std::function<void()> handler = action.handler;
+      action.handler = [this, handler]() {
+        hide();
+        if (handler) {
+          handler();
+        }
+      };
+      body_->addWidget(new QuickActionButton(action, card_));
+    }
+
+    // 内容换了一组按钮后，Qt 的布局 sizeHint 会晚一拍才更新；直接按
+    // 卡片布局的当前提示高度定尺寸，避免沿用上一次（更高）的高度。
+    body_->invalidate();
+    const int cardHeight = body_->sizeHint().height() + 2;  // 上下各 1px 描边
+    setFixedHeight(cardHeight + 8 + 14);                    // 上下留出阴影空间
+  }
+
+ protected:
+  void hideEvent(QHideEvent *event) override {
+    QWidget::hideEvent(event);
+    if (dismissed) {
+      dismissed();
+    }
+  }
+
+ private:
+  QFrame *card_ = nullptr;
+  QVBoxLayout *body_ = nullptr;
+  int contentWidth_ = 204;
+};
 
 }  // namespace
 
@@ -288,7 +386,6 @@ ConnectManagerUI::ConnectManagerUI(QWidget *parent, Mode mode)
     rootlayout->addWidget(searchEdit_);
     connect(searchEdit_, &QLineEdit::textChanged, this,
             [this](const QString &text) { applyFilter(text); });
-    setupActionBar(rootlayout);
   } else {
     rootlayout->setContentsMargins(18, 16, 18, 16);
     rootlayout->setSpacing(12);
@@ -296,7 +393,7 @@ ConnectManagerUI::ConnectManagerUI(QWidget *parent, Mode mode)
     QLabel *titleLabel = new QLabel(tr("资产管理"), this);
     titleLabel->setObjectName(QStringLiteral("pageTitle"));
     QLabel *subtitleLabel = new QLabel(
-        tr("双击打开连接；选中资产后可用上方操作栏，右键菜单保留全部操作"),
+        tr("右键资产或分组弹出快捷操作；双击直接打开连接"),
         this);
     subtitleLabel->setObjectName(QStringLiteral("pageSubtitle"));
     rootlayout->addWidget(titleLabel);
@@ -307,17 +404,17 @@ ConnectManagerUI::ConnectManagerUI(QWidget *parent, Mode mode)
     hlayout->setSpacing(12);
 
     QToolButton *newGroupButton =
-        createQuickAction(tr("新建组"), QStringLiteral(":/icons/folder.png"),
-                          this);
+        createPageAction(tr("新建组"), QStringLiteral(":/icons/folder.png"),
+                         this);
     connect(newGroupButton, &QToolButton::clicked, this,
             [this]() { createNewGroup(); });
 
-    QToolButton *backupButton = createQuickAction(
+    QToolButton *backupButton = createPageAction(
         tr("备份/恢复"), QStringLiteral(":/icons/backup_recovery.png"), this);
     connect(backupButton, &QToolButton::clicked, this,
             [this]() { backupAndRecoveryDialog->show(); });
 
-    QToolButton *refreshButton = createQuickAction(
+    QToolButton *refreshButton = createPageAction(
         tr("刷新"), QStringLiteral(":/icons/refresh.png"), this);
     connect(refreshButton, &QToolButton::clicked, this,
             [this]() { refreshTreeWidget(); });
@@ -327,7 +424,6 @@ ConnectManagerUI::ConnectManagerUI(QWidget *parent, Mode mode)
     hlayout->addWidget(refreshButton);
     hlayout->addStretch(1);
     rootlayout->addLayout(hlayout);
-    setupActionBar(rootlayout);
   }
 
   treeView = new QTreeWidget(this);
@@ -340,12 +436,15 @@ ConnectManagerUI::ConnectManagerUI(QWidget *parent, Mode mode)
   treeView->setSelectionMode(QAbstractItemView::SingleSelection);
   treeView->setEditTriggers(QAbstractItemView::NoEditTriggers);
   treeView->setContextMenuPolicy(Qt::CustomContextMenu);
-  connect(treeView, &QTreeWidget::itemClicked,
-          [&](QTreeWidgetItem *item, int column) {
-            if (treeView->isExpanded(treeView->currentIndex())) {
-              treeView->collapseItem(item);
-            } else {
-              treeView->expandItem(item);
+  connect(treeView, &QTreeWidget::itemClicked, this,
+          [this](QTreeWidgetItem *item, int) {
+            if (mode_ == Mode::Sidebar) {
+              // 侧边栏保留原有的单击展开/收起；完整窗口单击只选中。
+              if (treeView->isExpanded(treeView->currentIndex())) {
+                treeView->collapseItem(item);
+              } else {
+                treeView->expandItem(item);
+              }
             }
           });
 
@@ -353,16 +452,23 @@ ConnectManagerUI::ConnectManagerUI(QWidget *parent, Mode mode)
       treeView, &QTreeWidget::itemPressed,
       [&](QTreeWidgetItem *item, int column) { qDebug() << "itemPressed"; });
   connect(treeView, &QTreeWidget::itemDoubleClicked, this,
-          [this](QTreeWidgetItem *item, int) { openItemConnection(item); });
+          [this](QTreeWidgetItem *item, int) {
+            hideQuickActions();
+            openItemConnection(item);
+          });
 
   connect(treeView, &QTreeWidget::itemActivated,
           [&](QTreeWidgetItem *item, int column) { qDebug() << "回车"; });
 
   connect(treeView, SIGNAL(customContextMenuRequested(const QPoint &)), this,
-          SLOT(popMenu(const QPoint &)));
+          SLOT(showContextActions(const QPoint &)));
+  // 树滚动后浮层会停在错误的位置，直接收起。
+  connect(treeView->verticalScrollBar(), &QScrollBar::valueChanged, this,
+          [this](int) { hideQuickActions(); });
   connect(treeView, &QTreeWidget::currentItemChanged, this,
           [this](QTreeWidgetItem *, QTreeWidgetItem *) {
-            updateActionBar();
+            // 键盘切换选中项时浮层里的目标已经过期，直接收起。
+            hideQuickActions();
           });
 
   // 侧边栏多一列放分组行右侧的“新增连接”按钮；完整窗口仍用 9 列。
@@ -399,157 +505,188 @@ ConnectManagerUI::ConnectManagerUI(QWidget *parent, Mode mode)
   rootlayout->addWidget(treeView, 1);
 
   if (sidebarMode) {
-    QLabel *hint = new QLabel(tr("双击打开 · 选中后用操作栏或右键菜单"), this);
+    QLabel *hint = new QLabel(tr("双击打开 · 右键弹出快捷操作"), this);
     hint->setObjectName(QStringLiteral("sidebarHint"));
     rootlayout->addWidget(hint);
   }
 
   this->refreshTreeWidget();
-  updateActionBar();
 }
 
-void ConnectManagerUI::setupActionBar(QVBoxLayout *layout) {
-  const bool compact = (mode_ == Mode::Sidebar);
-  QWidget *bar = compact ? static_cast<QWidget *>(new FlowBar(this))
-                         : new QWidget(this);
-  bar->setObjectName(QStringLiteral("assetActionBar"));
-
-  FlowLayout *flowLayout = nullptr;
-  QGridLayout *gridLayout = nullptr;
-  if (compact) {
-    flowLayout = static_cast<FlowBar *>(bar)->flowLayout();
-    bar->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Minimum);
-    QSizePolicy policy = bar->sizePolicy();
-    policy.setHeightForWidth(true);
-    bar->setSizePolicy(policy);
-  } else {
-    gridLayout = new QGridLayout(bar);
-    gridLayout->setContentsMargins(0, 0, 0, 0);
-    gridLayout->setHorizontalSpacing(6);
-    gridLayout->setVerticalSpacing(2);
-  }
-
-  // 资产常用入口：SSH / VNC / RDP / 文件管理 / 编辑 / 删除 / 复制。
-  sshAction_ = createActionButton(
-      tr("SSH"), QStringLiteral(":/icons/console.png"), compact, bar);
-  vncAction_ = createActionButton(
-      tr("VNC"), QStringLiteral(":/icons/desktop.png"), compact, bar);
-#ifdef Q_OS_LINUX
-  rdpAction_ = createActionButton(
-      tr("RDP"), QStringLiteral(":/icons/server.png"), compact, bar);
-#endif
-  fileAction_ = createActionButton(
-      tr("文件管理"), QStringLiteral(":/icons/folder.png"), compact, bar);
-  editAction_ = createActionButton(
-      tr("编辑"), QStringLiteral(":/icons/settings.png"), compact, bar);
-  deleteAction_ = createActionButton(
-      tr("删除"), QStringLiteral(":/icons/delete.png"), compact, bar);
-  deleteAction_->setProperty("danger", true);
-  copyAction_ = createActionButton(
-      tr("复制"), QStringLiteral(":/icons/copy.png"), compact, bar);
-  moreAction_ = createActionButton(
-      tr("更多"), QStringLiteral(":/icons/chevron-down.png"), compact, bar);
-
-  QList<QToolButton *> actions;
-  actions << sshAction_ << vncAction_;
-#ifdef Q_OS_LINUX
-  actions << rdpAction_;
-#endif
-  actions << fileAction_ << editAction_ << deleteAction_ << copyAction_;
-
-  if (compact) {
-    // 按侧边栏实际宽度自动换行：宽时一行，窄时折成多行。
-    for (QToolButton *button : actions) {
-      flowLayout->addWidget(button);
-    }
-    flowLayout->addWidget(moreAction_);
-  } else {
-    int column = 0;
-    for (QToolButton *button : actions) {
-      gridLayout->addWidget(button, 0, column++);
-    }
-    gridLayout->setColumnStretch(column, 1);
-    gridLayout->addWidget(moreAction_, 0, column + 1);
-  }
-
-  connect(sshAction_, &QToolButton::clicked, this,
-          [this]() { openItemSsh(currentTreeItem()); });
-  connect(vncAction_, &QToolButton::clicked, this,
-          [this]() { openItemVnc(currentTreeItem()); });
-#ifdef Q_OS_LINUX
-  connect(rdpAction_, &QToolButton::clicked, this,
-          [this]() { openItemRdp(currentTreeItem()); });
-#endif
-  connect(fileAction_, &QToolButton::clicked, this,
-          [this]() { openItemFileManager(currentTreeItem()); });
-  connect(editAction_, &QToolButton::clicked, this,
-          [this]() { editItem(currentTreeItem()); });
-  connect(deleteAction_, &QToolButton::clicked, this,
-          [this]() { deleteItem(currentTreeItem()); });
-  connect(copyAction_, &QToolButton::clicked, this,
-          [this]() { copyItem(currentTreeItem()); });
-  connect(moreAction_, &QToolButton::clicked, this, [this]() {
-    QTreeWidgetItem *item = currentTreeItem();
-    if (!item || !moreAction_) {
-      return;
-    }
-    showItemMenu(item,
-                 moreAction_->mapToGlobal(QPoint(0, moreAction_->height() + 2)));
-  });
-
-  layout->addWidget(bar);
-}
-
-QTreeWidgetItem *ConnectManagerUI::currentTreeItem() const {
-  return treeView ? treeView->currentItem() : nullptr;
-}
-
-void ConnectManagerUI::updateActionBar() {
-  if (!sshAction_) {
+void ConnectManagerUI::showQuickActions(QTreeWidgetItem *item,
+                                        const QPoint &globalPos) {
+  if (!item || !treeView) {
     return;
   }
 
-  QTreeWidgetItem *item = currentTreeItem();
-  const bool hasItem = item != nullptr;
-  bool asset = false;
-  if (hasItem) {
-    const ConnectInfo info = getConnectInfo(item);
-    asset = !isGroupInfo(info);
+  const ConnectInfo info = getConnectInfo(item);
+  const bool group = isGroupInfo(info);
+
+  if (!quickActions_) {
+    QuickActionPopup *popup = new QuickActionPopup(this);
+    popup->dismissed = [this]() {
+      if (QApplication *app =
+              qobject_cast<QApplication *>(QCoreApplication::instance())) {
+        app->removeEventFilter(this);
+      }
+      // 收起后把键盘焦点还给资产树；随后动作若打开新窗口，焦点会自然转过去。
+      if (treeView) {
+        treeView->setFocus();
+      }
+    };
+    quickActions_ = popup;
   }
 
-  sshAction_->setEnabled(asset);
-#ifdef WITH_LIBVNCSERVER
-  vncAction_->setEnabled(asset);
-#else
-  vncAction_->setEnabled(false);
-#endif
-#if defined(Q_OS_LINUX) && defined(WITH_FREERDP)
-  rdpAction_->setEnabled(asset);
-#elif defined(Q_OS_LINUX)
-  rdpAction_->setEnabled(false);
-#endif
-  fileAction_->setEnabled(asset);
-  editAction_->setEnabled(hasItem);
-  deleteAction_->setEnabled(hasItem);
-  copyAction_->setEnabled(asset);
-  moreAction_->setEnabled(hasItem);
+  // 副标题与悬停提示保持一致：用户名@主机:端口，串口资产再补上设备名。
+  QString subtitle;
+  if (group) {
+    subtitle = tr("分组");
+  } else {
+    if (!info.username.isEmpty() && !info.hostName.isEmpty()) {
+      subtitle = QStringLiteral("%1@%2").arg(info.username, info.hostName);
+    } else {
+      subtitle = info.hostName;
+    }
+    if (info.port > 0 && !info.hostName.isEmpty()) {
+      subtitle += QStringLiteral(":%1").arg(info.port);
+    }
+    if (!info.serialPortName.isEmpty()) {
+      if (!subtitle.isEmpty()) {
+        subtitle += QStringLiteral("  ·  ");
+      }
+      subtitle += tr("串口 %1").arg(info.serialPortName);
+    }
+    if (subtitle.isEmpty()) {
+      subtitle = tr("未配置主机");
+    }
+  }
 
-  sshAction_->setToolTip(tr("打开 SSH 连接"));
+  auto makeAction = [](const QString &text, const QString &iconPath,
+                       const QString &tooltip, bool danger,
+                       const std::function<void()> &handler) {
+    QuickActionSpec spec;
+    spec.text = text;
+    spec.iconPath = iconPath;
+    spec.tooltip = tooltip;
+    spec.danger = danger;
+    spec.handler = handler;
+    return spec;
+  };
+
+  QList<QuickActionSpec> actions;
+  if (group) {
+    actions << makeAction(tr("新增连接"), QStringLiteral(":/icons/add.png"),
+                          tr("在该分组下新增连接"), false,
+                          [this, item]() { addConnectionToGroup(item); });
+    actions << makeAction(tr("编辑"), QStringLiteral(":/icons/settings.png"),
+                          tr("重命名分组"), false,
+                          [this, item]() { editItem(item); });
+    actions << makeAction(tr("删除"), QStringLiteral(":/icons/delete.png"),
+                          tr("删除分组及其下的所有资源"), true,
+                          [this, item]() { deleteItem(item); });
+    if (copyInfo.id > 0) {
+      const int groupId = info.id;
+      actions << makeAction(
+          tr("粘贴"), QStringLiteral(":/icons/copy.png"),
+          tr("把复制的资产粘贴到该分组"), false,
+          [this, item, groupId]() {
+            ConnectInfo copied = copyInfo;
+            copied.parentId = groupId;
+            if (ConnectDao::GetInstance()->addConnectInfo(&copied)) {
+              addChileItem(item, copied);
+              copyInfo = ConnectInfo();
+              treeView->expandItem(item);
+            }
+          });
+    }
+  } else {
+    actions << makeAction(tr("SSH"), QStringLiteral(":/icons/console.png"),
+                          tr("打开 SSH 连接"), false,
+                          [this, item]() { openItemSsh(item); });
+    if (!info.serialPortName.trimmed().isEmpty()) {
+      actions << makeAction(tr("串口"), QStringLiteral(":/icons/console.png"),
+                            tr("打开串口连接"), false,
+                            [this, info]() { emit openSerialConnect(info); });
+    }
 #ifdef WITH_LIBVNCSERVER
-  vncAction_->setToolTip(tr("打开 VNC 连接"));
-#else
-  vncAction_->setToolTip(tr("当前构建未启用 VNC 支持"));
+    actions << makeAction(tr("VNC"), QStringLiteral(":/icons/desktop.png"),
+                          tr("打开 VNC 连接"), false,
+                          [this, item]() { openItemVnc(item); });
 #endif
 #if defined(Q_OS_LINUX) && defined(WITH_FREERDP)
-  rdpAction_->setToolTip(tr("打开 RDP 连接"));
-#elif defined(Q_OS_LINUX)
-  rdpAction_->setToolTip(tr("当前构建未启用 RDP 支持"));
+    actions << makeAction(tr("RDP"), QStringLiteral(":/icons/server.png"),
+                          tr("打开 RDP 连接"), false,
+                          [this, item]() { openItemRdp(item); });
 #endif
-  fileAction_->setToolTip(tr("打开文件管理"));
-  editAction_->setToolTip(asset ? tr("编辑连接") : tr("重命名分组"));
-  deleteAction_->setToolTip(tr("删除"));
-  copyAction_->setToolTip(tr("复制资产"));
-  moreAction_->setToolTip(tr("更多操作"));
+    actions << makeAction(tr("文件管理"), QStringLiteral(":/icons/folder.png"),
+                          tr("打开文件管理"), false,
+                          [this, item]() { openItemFileManager(item); });
+    actions << makeAction(tr("编辑"), QStringLiteral(":/icons/settings.png"),
+                          tr("编辑连接"), false,
+                          [this, item]() { editItem(item); });
+    actions << makeAction(tr("删除"), QStringLiteral(":/icons/delete.png"),
+                          tr("删除资源"), true,
+                          [this, item]() { deleteItem(item); });
+    actions << makeAction(tr("复制"), QStringLiteral(":/icons/copy.png"),
+                          tr("复制资产，可在分组上粘贴"), false,
+                          [this, item]() { copyItem(item); });
+  }
+
+  QuickActionPopup *popup = static_cast<QuickActionPopup *>(quickActions_);
+  popup->fitToWidth(width());
+  popup->setContent(info.name, subtitle, actions);
+
+  // 贴着鼠标/按钮弹出；超出窗口时往回收，保证浮层完整可见。
+  const QSize popupSize = quickActions_->size();
+  QPoint pos = mapFromGlobal(globalPos) + QPoint(16, 10);
+  pos.setX(qBound(8, pos.x(), qMax(8, width() - popupSize.width() - 8)));
+  pos.setY(qBound(8, pos.y(), qMax(8, height() - popupSize.height() - 8)));
+  quickActions_->move(pos);
+  quickActions_->show();
+  quickActions_->raise();
+
+  if (QApplication *app =
+          qobject_cast<QApplication *>(QCoreApplication::instance())) {
+    app->installEventFilter(this);
+  }
+}
+
+void ConnectManagerUI::hideQuickActions() {
+  if (quickActions_ && quickActions_->isVisible()) {
+    // dismissed 回调里会移除 qApp 事件过滤器。
+    quickActions_->hide();
+  }
+}
+
+bool ConnectManagerUI::eventFilter(QObject *watched, QEvent *event) {
+  if (quickActions_ && quickActions_->isVisible()) {
+    if (event->type() == QEvent::KeyPress) {
+      if (static_cast<QKeyEvent *>(event)->key() == Qt::Key_Escape) {
+        hideQuickActions();
+        return true;
+      }
+    } else if (event->type() == QEvent::MouseButtonPress ||
+               event->type() == QEvent::Wheel) {
+      // 只处理发到控件上的事件：Qt 会先给 QWindow（非 QWidget）发一份
+      // 鼠标事件，若在那里就收起浮层，点击浮层内的按钮也会被误关掉。
+      if (QWidget *widget = qobject_cast<QWidget *>(watched)) {
+        const bool inside =
+            widget == quickActions_ || quickActions_->isAncestorOf(widget);
+        if (!inside) {
+          hideQuickActions();
+        }
+      }
+    }
+  }
+
+  if (watched == this) {
+    const QEvent::Type type = event->type();
+    if (type == QEvent::Resize || type == QEvent::Move ||
+        type == QEvent::Hide || type == QEvent::WindowDeactivate) {
+      hideQuickActions();
+    }
+  }
+  return QWidget::eventFilter(watched, event);
 }
 
 void ConnectManagerUI::openItemConnection(QTreeWidgetItem *item) {
@@ -697,7 +834,6 @@ void ConnectManagerUI::deleteItem(QTreeWidgetItem *item) {
     }
     delete item;
   }
-  updateActionBar();
 }
 
 void ConnectManagerUI::copyItem(QTreeWidgetItem *item) {
@@ -794,7 +930,6 @@ void ConnectManagerUI::createNewGroup() {
             addGroupAction(groupItem);
             treeView->setCurrentItem(groupItem);
             treeView->scrollToItem(groupItem);
-            updateActionBar();
           });
 }
 
@@ -802,102 +937,15 @@ void ConnectManagerUI::createNewServer() {
   MessageDialog::information(nullptr, tr("单击"), tr("创建服务器"));
 }
 
-void ConnectManagerUI::popMenu(const QPoint &p) {
-  // 右键菜单总是作用于鼠标下的节点，而不是上一次选中的节点。
+void ConnectManagerUI::showContextActions(const QPoint &p) {
+  hideQuickActions();
+  // 右键总是作用于鼠标下的节点，而不是上一次选中的节点。
   QTreeWidgetItem *item = treeView->itemAt(p);
   if (!item) {
     return;  // 在空白位置右击
   }
   treeView->setCurrentItem(item);
-  showItemMenu(item, QCursor::pos());
-}
-
-void ConnectManagerUI::showItemMenu(QTreeWidgetItem *curItem,
-                                    const QPoint &globalPos) {
-  if (!curItem) {
-    return;
-  }
-  treeView->setCurrentItem(curItem);
-  const QModelIndex modelIndex = treeView->currentIndex();
-  QMenu menu(treeView);
-  const int id = curItem->text(4).toInt();
-  const ConnectInfo info = ConnectDao::GetInstance()->getConnectInfo(id);
-  const bool group = isGroupInfo(info);
-
-  if (group) {
-    QAction *refreshAction = new QAction("刷新", this);
-    connect(refreshAction, &QAction::triggered,
-            [this, modelIndex]() { treeView->expand(modelIndex); });
-    menu.addAction(refreshAction);
-    QAction *addconnect = new QAction("新增连接", this);  //新增连接
-    connect(addconnect, &QAction::triggered, this,
-            [this, curItem]() { addConnectionToGroup(curItem); });
-    menu.addAction(addconnect);
-  } else {
-    QAction *connectWell = new QAction("SSH连接", this);  //连接
-    connect(connectWell, &QAction::triggered,
-            [this, info]() { emit openSSHConnect(info); });
-    menu.addAction(connectWell);
-
-    if (!info.serialPortName.trimmed().isEmpty()) {
-      QAction *connectSerial = new QAction("串口连接", this);
-      connect(connectSerial, &QAction::triggered,
-              [this, info]() { emit openSerialConnect(info); });
-      menu.addAction(connectSerial);
-    }
-
-#ifdef WITH_LIBVNCSERVER
-    QAction *connectVNC = new QAction("VNC连接", this);
-    connect(connectVNC, &QAction::triggered,
-            [this, info]() { emit openVNCConnect(info); });
-    menu.addAction(connectVNC);
-#endif
-#if defined(Q_OS_LINUX) && defined(WITH_FREERDP)
-    QAction *connectRDP = new QAction("RDP连接", this);
-    connect(connectRDP, &QAction::triggered,
-            [this, info]() { emit openRDPConnect(info); });
-    menu.addAction(connectRDP);
-#endif
-
-    QAction *sftpWell = new QAction("文件管理", this);
-    connect(sftpWell, &QAction::triggered,
-            [this, info]() { emit openSFTPConnect(info); });
-    menu.addAction(sftpWell);
-  }
-
-  QAction *editWell = new QAction("编辑", this);
-  connect(editWell, &QAction::triggered, this,
-          [this, curItem]() { editItem(curItem); });
-  menu.addAction(editWell);
-
-  QAction *deleteWell = new QAction("删除", this);  //删除
-  connect(deleteWell, &QAction::triggered, this,
-          [this, curItem]() { deleteItem(curItem); });
-  menu.addAction(deleteWell);
-
-  if (!group) {
-    QAction *copyAction = new QAction("复制", this);
-    connect(copyAction, &QAction::triggered, this,
-            [this, curItem]() { copyItem(curItem); });
-    menu.addAction(copyAction);
-  }
-
-  if (group && copyInfo.id > 0) {
-    QAction *pasteAction = new QAction("黏贴", this);
-    connect(pasteAction, &QAction::triggered, this,
-            [this, curItem, modelIndex]() {
-              copyInfo.parentId = curItem->text(4).toInt();
-              bool result = ConnectDao::GetInstance()->addConnectInfo(&copyInfo);
-              if (result) {
-                addChileItem(curItem, this->copyInfo);
-                copyInfo = ConnectInfo();
-                treeView->expand(modelIndex);
-              }
-            });
-    menu.addAction(pasteAction);
-  }
-
-  menu.exec(globalPos);  //在当前鼠标位置或“更多”按钮下方显示
+  showQuickActions(item, QCursor::pos());
 }
 
 void ConnectManagerUI::updateConnectName(QTreeWidgetItem *item, int id,
@@ -1030,6 +1078,8 @@ bool ConnectManagerUI::filterItem(QTreeWidgetItem *item,
 }
 
 void ConnectManagerUI::refreshTreeWidget() {
+  // 树节点会被整体重建，先收起挂在树上的浮层，避免它指向已删除的节点。
+  hideQuickActions();
   treeView->clear();
   this->connectInfos = ConnectDao::GetInstance()->getConnectInfos(0);
   for (ConnectInfo info : this->connectInfos) {
@@ -1050,7 +1100,11 @@ void ConnectManagerUI::refreshTreeWidget() {
   if (searchEdit_) {
     applyFilter(searchEdit_->text());
   }
-  updateActionBar();
 }
 
-ConnectManagerUI::~ConnectManagerUI() {}
+ConnectManagerUI::~ConnectManagerUI() {
+  // 浮层显示期间会把 this 作为事件过滤器挂到 qApp 上。
+  if (QApplication *app = qobject_cast<QApplication *>(QCoreApplication::instance())) {
+    app->removeEventFilter(this);
+  }
+}
