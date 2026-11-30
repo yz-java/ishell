@@ -1,108 +1,144 @@
 ﻿#ifndef SSHCLIENT_H
 #define SSHCLIENT_H
 
-#include <QThread>
-#include <QString>
+#include <ctype.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <libssh2.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/types.h>
-#include <fcntl.h>
-#include <errno.h>
-#include <stdio.h>
-#include <ctype.h>
-#include <stdlib.h>
-#include <stdlib.h>
-#include <libssh2.h>
+
+#include <QByteArray>
 #include <QDebug>
+#include <QMutex>
+#include <QString>
+#include <QThread>
+#include <atomic>
 #include <iostream>
 using namespace std;
 
-#define READ_BUF_SIZE 4096
+#define READ_BUF_SIZE 1024
 
 #ifdef WIN32
 #pragma execution_character_set("utf-8")
 #else
-#include <sys/ioctl.h>
-#include <netinet/in.h>
 #include <arpa/inet.h>
-#include <unistd.h>
 #include <libgen.h>
+#include <netinet/in.h>
+#include <sys/ioctl.h>
+#include <unistd.h>
 #endif
 
-class SSHClient : public QThread
-{
-    Q_OBJECT
+class SSHClient : public QThread {
+  Q_OBJECT
 public:
-    explicit SSHClient(QObject *parent = nullptr);
+  SSHClient(QString hostName, QString port, QString username, QString password);
 
-    SSHClient(QString hostName,QString port,QString username,QString password);
+  SSHClient(QString hostName, QString port, QString username,
+            QString publicKeyPath, QString privateKeyPath, QString passPhrase);
 
-    SSHClient(QString hostName,QString port,QString username,QString publicKeyPath,QString privateKeyPath,QString passPhrase);
+  ~SSHClient();
 
-    int pty_rows=0;
+  // TERM value sent in the pty request. Call before start() so the session
+  // thread observes the value when it opens the channel.
+  void setTerminalType(const QString &termType);
 
-    int pty_cols=0;
+  int pty_rows = 0;
 
-    bool connect();
+  int pty_cols = 0;
 
-    bool openSession();
+  bool connect();
 
-    bool userauth();
+  bool openSession();
 
-    bool open_channel();
+  bool userauth();
 
-    void setChannelRequestPtySize(int row,int column);
+  bool open_channel();
 
-    void exec(std::string shell);
+  void free_channel();
 
-    void free_channel();
+  void close_session();
 
-    void close_session();
+  void close_connect();
 
-    void close_connect();
+  void stop();
 
-    void stop();
+  void exec(QString shell);
+
+  // Raw byte path for the native terminal widget (no UTF-8 re-encoding).
+  // Thread-safe: the data is queued and written from the session thread.
+  void writeBytes(const QByteArray &bytes);
+
+  // Thread-safe: the request is queued and applied from the session thread,
+  // so it works even before the channel exists (applied when it opens).
+  void setChannelRequestPtySize(int row, int column);
 
 private:
-    int sock = 0;
+  int sock = -1;
 
-    unsigned long hostaddr = 0;
+  unsigned long hostaddr = 0;
 
-    int port = 22;
+  int port = 22;
 
-    QString username;
+  QString hostName;
 
-    QString password;
+  QString username;
 
-    QString publicKeyPath;
+  QString password;
 
-    QString privateKeyPath;
+  QString publicKeyPath;
 
-    QString passPhrase;
+  QString privateKeyPath;
 
-    int authType=1;
+  QString passPhrase;
 
-    struct sockaddr_in sin;
+  int authType = 1;
 
-    LIBSSH2_SESSION *session=NULL;
+  QString terminalType_ = QStringLiteral("xterm-256color");
 
-    LIBSSH2_CHANNEL *channel=NULL;
+  struct sockaddr_in sin;
 
-    LIBSSH2_POLLFD *fds = NULL;
+  LIBSSH2_SESSION *session = NULL;
 
-    /* For select on stdin */
-    fd_set set;
+  LIBSSH2_CHANNEL *channel = NULL;
 
-    struct timeval timeval_out;
+  QMutex ioMutex_;
+  QByteArray pendingWrite_;
+  bool hasPendingSize_ = false;
+  int pendingRows_ = 0;
+  int pendingCols_ = 0;
 
-    void run();
+  /* For select on stdin */
+  fd_set set;
 
+  struct timeval timeval_out;
+
+  void run() override;
+
+  // Session-thread only: flush queued pty-size changes and writes.
+  void applyPendingIo();
+
+  bool ensureLibrary();
+  void reportFailure(const QString &reason, const QString &hint,
+                     const QString &detail = QString());
+  void cleanupConnection();
+
+  std::atomic<bool> stopRequested_{false};
 
 signals:
-    void errorMsg(QString errMsg);
-    void readChannelData(QString data);
-    void connectSuccess();
-    void authSuccess();
-    void openChannelSuccess();
+  // reason: short user-facing reason; hint: what the user can check/do;
+  // detail: technical libssh2 / errno text, kept out of the terminal output.
+  void errorMsg(const QString &reason, const QString &hint,
+                const QString &detail);
+  void readChannelData(QString data);
+  // Raw pty output, including bytes that are not valid UTF-8 yet.
+  void channelDataBytes(const QByteArray &data);
+  void connectSuccess();
+  void disconnected(const QString &reason);
+  void authSuccess();
+  void openChannelSuccess();
 };
 
 #endif // SSHCLIENT_H

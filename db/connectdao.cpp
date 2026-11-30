@@ -1,5 +1,7 @@
-﻿#include "connectdao.h"
+#include "connectdao.h"
 #include "dbutil.h"
+
+#include <QSqlRecord>
 
 ConnectDao* ConnectDao::instance=NULL;
 
@@ -88,7 +90,7 @@ bool ConnectDao::addConnectInfo(ConnectInfo* info){
     ConnectInfo ci= getLastConnectInfo();
     int id=ci.id+1;
     QSqlQuery sql_query;
-    QString sql="insert into connect values(?,?,?,?,?,?,?,?,?,?,?,?,?,?)";
+    QString sql="insert into connect values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)";
     sql_query.prepare(sql);
     sql_query.addBindValue(id);
     sql_query.addBindValue(info->parentId);
@@ -104,6 +106,15 @@ bool ConnectDao::addConnectInfo(ConnectInfo* info){
     sql_query.addBindValue(info->vncUserName);
     sql_query.addBindValue(info->vncPassword);
     sql_query.addBindValue(info->vncPort);
+    sql_query.addBindValue(info->rdpUserName);
+    sql_query.addBindValue(info->rdpPassword);
+    sql_query.addBindValue(info->rdpPort);
+    sql_query.addBindValue(info->serialPortName);
+    sql_query.addBindValue(info->serialBaudRate);
+    sql_query.addBindValue(info->serialDataBits);
+    sql_query.addBindValue(info->serialParity);
+    sql_query.addBindValue(info->serialStopBits);
+    sql_query.addBindValue(info->serialFlowControl);
     if(sql_query.exec())
     {
         info->id=id;
@@ -163,7 +174,16 @@ bool ConnectDao::updateConnectById(ConnectInfo info){
                 "passPhrase=?,"
                 "vnc_username=?,"
                 "vnc_password=?,"
-                "vnc_port=?"
+                "vnc_port=?,"
+                "rdp_username=?,"
+                "rdp_password=?,"
+                "rdp_port=?,"
+                "serial_port=?,"
+                "serial_baud_rate=?,"
+                "serial_data_bits=?,"
+                "serial_parity=?,"
+                "serial_stop_bits=?,"
+                "serial_flow_control=?"
                 " where id=?";
     sql_query.prepare(sql);
     sql_query.addBindValue(info.parentId);
@@ -179,6 +199,15 @@ bool ConnectDao::updateConnectById(ConnectInfo info){
     sql_query.addBindValue(info.vncUserName);
     sql_query.addBindValue(info.vncPassword);
     sql_query.addBindValue(info.vncPort);
+    sql_query.addBindValue(info.rdpUserName);
+    sql_query.addBindValue(info.rdpPassword);
+    sql_query.addBindValue(info.rdpPort);
+    sql_query.addBindValue(info.serialPortName);
+    sql_query.addBindValue(info.serialBaudRate);
+    sql_query.addBindValue(info.serialDataBits);
+    sql_query.addBindValue(info.serialParity);
+    sql_query.addBindValue(info.serialStopBits);
+    sql_query.addBindValue(info.serialFlowControl);
     sql_query.addBindValue(info.id);
     if(sql_query.exec())
     {
@@ -260,6 +289,35 @@ ConnectInfo ConnectDao::toConnectInfo(QSqlQuery* sqlQuery){
     connectInfo.vncPassword=vncPassword;
     int vncPort = sqlQuery->value(13).toInt();
     connectInfo.vncPort=vncPort;
+
+    QString rdpUserName = sqlQuery->value(14).toString();
+    connectInfo.rdpUserName=rdpUserName;
+    QString rdpPassword = sqlQuery->value(15).toString();
+    connectInfo.rdpPassword=rdpPassword;
+    int rdpPort = sqlQuery->value(16).toInt();
+    connectInfo.rdpPort=rdpPort;
+
+    // 旧版本数据库没有串口列，迁移后值为 NULL；统一在 normalize 中回落到默认值。
+    const int columnCount = sqlQuery->record().count();
+    if (columnCount > 17) {
+        connectInfo.serialPortName = sqlQuery->value(17).toString();
+    }
+    if (columnCount > 18) {
+        connectInfo.serialBaudRate = sqlQuery->value(18).toInt();
+    }
+    if (columnCount > 19) {
+        connectInfo.serialDataBits = sqlQuery->value(19).toInt();
+    }
+    if (columnCount > 20) {
+        connectInfo.serialParity = sqlQuery->value(20).toInt();
+    }
+    if (columnCount > 21) {
+        connectInfo.serialStopBits = sqlQuery->value(21).toInt();
+    }
+    if (columnCount > 22) {
+        connectInfo.serialFlowControl = sqlQuery->value(22).toInt();
+    }
+    connectInfo.normalizeSerialSettings();
     return connectInfo;
 }
 

@@ -2,7 +2,6 @@
 #define COMMON_H
 #include <QDebug>
 #include <QTimer>
-#include <QMessageBox>
 #include <QJsonDocument>
 #ifdef WIN32
 #pragma execution_character_set("utf-8")

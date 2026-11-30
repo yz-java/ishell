@@ -1,161 +1,285 @@
 ﻿#include "aes.h"
-#include <string.h>
-#include <QFile>
 
-AES::AES()
-{
+#include <openssl/crypto.h>
+#include <openssl/evp.h>
+#include <openssl/rand.h>
 
+#include <limits>
+#include <memory>
+
+namespace {
+
+const int kVersion = 1;
+const int kMagicSize = 8;
+const int kSaltSize = 16;
+const int kIvSize = 12;
+const int kTagSize = 16;
+const int kKeySize = 32;
+
+// magic + version + iterations + salt + iv，也是 GCM 的 AAD。
+const int kAadSize = kMagicSize + 4 + 4 + kSaltSize + kIvSize;
+const int kHeaderSize = kAadSize + kTagSize;
+
+// 用于新备份的 PBKDF2 迭代次数；解密时以文件头记录的值为准。
+const quint32 kDefaultIterations = 600000;
+const quint32 kMinIterations = 10000;
+const quint32 kMaxIterations = 5000000;
+
+bool reportError(QString *errorMessage, const QString &message) {
+  if (errorMessage) {
+    *errorMessage = message;
+  }
+  return false;
 }
 
-const string AES::aes_cbc(string data,string key,int type){
-    unsigned char iv[AES_BLOCK_SIZE];
-    memset(iv,0,AES_BLOCK_SIZE);
-    unsigned char aes_keybuf[32];
-    memset(aes_keybuf, 0, sizeof (aes_keybuf));
-    strcpy((char *)aes_keybuf, key.c_str());
-    AES_KEY aeskey;
-    if(type==AES_ENCRYPT){
-        AES_set_encrypt_key(aes_keybuf, 256, &aeskey);
-    }
-
-    if(type==AES_DECRYPT){
-        AES_set_decrypt_key(aes_keybuf, 256, &aeskey);
-    }
-
-    unsigned int data_length = data.length();
-    // ZeroPadding
-    int padding = 0;
-    if (data_length % (AES_BLOCK_SIZE) > 0)
-    {
-        padding = AES_BLOCK_SIZE - data_length % (AES_BLOCK_SIZE);
-    }
-    data_length += padding;
-    while (padding > 0)
-    {
-        data += '\0';
-        padding--;
-    }
-
-    string outData;
-    const char* d =data.data();
-    char* block_char=new char[AES_BLOCK_SIZE];
-    for (unsigned int i = 0; i < data_length / (AES_BLOCK_SIZE); i++) {
-        int offset=i*AES_BLOCK_SIZE;
-        memcpy(block_char,d+offset,AES_BLOCK_SIZE);
-        unsigned char out[AES_BLOCK_SIZE];
-        if(type==AES_ENCRYPT){
-            AES_cbc_encrypt((const unsigned char*)block_char,out,AES_BLOCK_SIZE,&aeskey,iv,type);
-        }
-
-        if(type==AES_DECRYPT){
-             AES_cbc_encrypt((const unsigned char*)block_char,out,AES_BLOCK_SIZE,&aeskey,iv,type);
-
-        }
-        string res=string((char*)out,AES_BLOCK_SIZE);
-        outData+=res;
-
-    }
-//    if(type==AES_ENCRYPT){
-//        int length=outData.size();
-//        outData=bytestohexstring((char*)outData.data(),length);
-//    }
-
-
-    return outData;
+void appendUint32(QByteArray &out, quint32 value) {
+  out.append(static_cast<char>((value >> 24) & 0xff));
+  out.append(static_cast<char>((value >> 16) & 0xff));
+  out.append(static_cast<char>((value >> 8) & 0xff));
+  out.append(static_cast<char>(value & 0xff));
 }
 
-int AES::aesEncryptFile(QString in_file_path, QString out_file_path,const char Key[32]){
-
-    int encrypt_chunk_size = 16;
-
-    QFile fin(in_file_path);
-    if(!fin.exists()){
-        cout << "文件不存在" << endl;
-        return 0;
-    }
-    bool isOk=fin.open(QIODevice::ReadOnly);
-    if(!isOk){
-        cout<< "文件打开失败" << endl;
-        return 0;
-    }
-
-    QFile fout(out_file_path);
-    bool isopen=fout.open(QIODevice::WriteOnly);
-    if(!isopen){
-        cout<< "输出文件打开失败" << endl;
-        return 0;
-    }
-
-
-    //用指定密钥对一段内存进行加密，结果放在outbuffer中
-    unsigned char aes_keybuf[32];
-    memset(aes_keybuf, 0, sizeof(aes_keybuf));
-    strcpy((char *)aes_keybuf, Key);
-    AES_KEY aeskey;
-    AES_set_encrypt_key(aes_keybuf, 256, &aeskey);
-
-    char *out_data=new char[encrypt_chunk_size];
-    char *data=new char[encrypt_chunk_size];
-    int fileSize=fin.size();
-    while (fileSize>0) {
-        int read_size=fin.read(data,encrypt_chunk_size);
-        AES_decrypt((const unsigned char *)out_data, (unsigned char *)out_data, &aeskey);
-        fout.write(out_data);
-        fileSize-=read_size;
-    }
-
-
-
-    fout.close();
-    fin.close();
-
-    return 1;
+quint32 readUint32(const QByteArray &data, int offset) {
+  const unsigned char *p =
+      reinterpret_cast<const unsigned char *>(data.constData()) + offset;
+  return (static_cast<quint32>(p[0]) << 24) |
+         (static_cast<quint32>(p[1]) << 16) |
+         (static_cast<quint32>(p[2]) << 8) |
+         static_cast<quint32>(p[3]);
 }
 
-int AES::aesDecryptFile(QString in_file_path, QString out_file_path,const char Key[32]){
+QByteArray makeAad(const QByteArray &salt, const QByteArray &iv,
+                   quint32 iterations) {
+  QByteArray aad;
+  aad.reserve(kAadSize);
+  aad.append(QByteArrayLiteral("ISHELLBK"));
+  appendUint32(aad, static_cast<quint32>(kVersion));
+  appendUint32(aad, iterations);
+  aad.append(salt);
+  aad.append(iv);
+  return aad;
+}
 
-    int encrypt_chunk_size = 16;
+bool deriveKey(const QString &password, const QByteArray &salt,
+               quint32 iterations, QByteArray *key, QString *errorMessage) {
+  key->resize(kKeySize);
+  QByteArray passwordBytes = password.toUtf8();
 
-    QFile fin(in_file_path);
-    if(!fin.exists()){
-        cout << "文件不存在" << endl;
-        return 0;
+  const int result = PKCS5_PBKDF2_HMAC(
+      passwordBytes.constData(), static_cast<int>(passwordBytes.size()),
+      reinterpret_cast<const unsigned char *>(salt.constData()),
+      static_cast<int>(salt.size()), static_cast<int>(iterations), EVP_sha256(),
+      kKeySize, reinterpret_cast<unsigned char *>(key->data()));
+
+  if (!passwordBytes.isEmpty()) {
+    OPENSSL_cleanse(passwordBytes.data(),
+                    static_cast<size_t>(passwordBytes.size()));
+  }
+
+  if (result != 1) {
+    key->clear();
+    return reportError(errorMessage, QStringLiteral("无法派生加密密钥。"));
+  }
+  return true;
+}
+
+// encrypt 时 tag 为空、outTag 必填；decrypt 时 tag 为文件头中的认证标签。
+bool gcmCrypt(const QByteArray &input, const QByteArray &aad,
+              const QByteArray &key, const QByteArray &iv,
+              const QByteArray &tag, bool encrypt, QByteArray *output,
+              QByteArray *outTag, QString *errorMessage) {
+  if (!output) {
+    return reportError(errorMessage, QStringLiteral("内部错误：输出参数为空。"));
+  }
+  if (key.size() != kKeySize || iv.size() != kIvSize ||
+      (encrypt && (!outTag || tag.size() != 0)) ||
+      (!encrypt && tag.size() != kTagSize)) {
+    return reportError(errorMessage,
+                       QStringLiteral("内部错误：AES 参数无效。"));
+  }
+  if (input.size() > std::numeric_limits<int>::max() - EVP_MAX_BLOCK_LENGTH ||
+      aad.size() > std::numeric_limits<int>::max()) {
+    return reportError(errorMessage,
+                       QStringLiteral("数据过大，无法使用 AES 处理。"));
+  }
+
+  output->clear();
+  if (outTag) {
+    outTag->clear();
+  }
+
+  const int inputSize = static_cast<int>(input.size());
+  QByteArray result(inputSize + EVP_MAX_BLOCK_LENGTH, '\0');
+
+  std::unique_ptr<EVP_CIPHER_CTX, void (*)(EVP_CIPHER_CTX *)> ctx(
+      EVP_CIPHER_CTX_new(), EVP_CIPHER_CTX_free);
+  if (!ctx) {
+    return reportError(errorMessage,
+                       QStringLiteral("无法初始化 OpenSSL 加密上下文。"));
+  }
+
+  const int mode = encrypt ? 1 : 0;
+  bool ok = EVP_CipherInit_ex(ctx.get(), EVP_aes_256_gcm(), nullptr, nullptr,
+                              nullptr, mode) == 1;
+  if (ok) {
+    ok = EVP_CIPHER_CTX_ctrl(ctx.get(), EVP_CTRL_GCM_SET_IVLEN, kIvSize,
+                             nullptr) == 1;
+  }
+  if (ok) {
+    ok = EVP_CipherInit_ex(
+             ctx.get(), nullptr, nullptr,
+             reinterpret_cast<const unsigned char *>(key.constData()),
+             reinterpret_cast<const unsigned char *>(iv.constData()), mode) == 1;
+  }
+
+  // GCM 的 AAD 不产生输出，按 OpenSSL 约定把 out 传 nullptr。
+  int aadWritten = 0;
+  if (ok && !aad.isEmpty()) {
+    ok = EVP_CipherUpdate(
+             ctx.get(), nullptr, &aadWritten,
+             reinterpret_cast<const unsigned char *>(aad.constData()),
+             static_cast<int>(aad.size())) == 1;
+  }
+
+  int written = 0;
+  if (ok && inputSize > 0) {
+    ok = EVP_CipherUpdate(
+             ctx.get(), reinterpret_cast<unsigned char *>(result.data()),
+             &written, reinterpret_cast<const unsigned char *>(input.constData()),
+             inputSize) == 1;
+  }
+
+  if (ok && !encrypt) {
+    ok = EVP_CIPHER_CTX_ctrl(
+             ctx.get(), EVP_CTRL_GCM_SET_TAG, kTagSize,
+             const_cast<char *>(tag.constData())) == 1;
+  }
+
+  int finalWritten = 0;
+  if (ok) {
+    ok = EVP_CipherFinal_ex(
+             ctx.get(),
+             reinterpret_cast<unsigned char *>(result.data()) + written,
+             &finalWritten) == 1;
+  }
+
+  if (ok && encrypt) {
+    QByteArray generatedTag(kTagSize, '\0');
+    ok = EVP_CIPHER_CTX_ctrl(ctx.get(), EVP_CTRL_GCM_GET_TAG, kTagSize,
+                             generatedTag.data()) == 1;
+    if (ok) {
+      *outTag = generatedTag;
     }
-    bool isOk=fin.open(QIODevice::ReadOnly);
-    if(!isOk){
-        cout<< "文件打开失败" << endl;
-        return 0;
+  }
+
+  if (!ok) {
+    OPENSSL_cleanse(result.data(), static_cast<size_t>(result.size()));
+    if (encrypt) {
+      return reportError(errorMessage,
+                         QStringLiteral("OpenSSL AES-GCM 加密失败。"));
     }
+    return reportError(errorMessage,
+                       QStringLiteral("密码错误或备份文件已损坏。"));
+  }
 
-    QFile fout(out_file_path);
-    bool isopen=fout.open(QIODevice::WriteOnly);
-    if(!isopen){
-        cout<< "输出文件打开失败" << endl;
-        return 0;
-    }
+  result.resize(written + finalWritten);
+  *output = result;
+  return true;
+}
 
+}  // namespace
 
-    //用指定密钥对一段内存进行加密，结果放在outbuffer中
-    unsigned char aes_keybuf[32];
-    memset(aes_keybuf, 0, sizeof(aes_keybuf));
-    strcpy((char *)aes_keybuf, Key);
-    AES_KEY aeskey;
-    AES_set_encrypt_key(aes_keybuf, 256, &aeskey);
+bool AES::encrypt(const QByteArray &plaintext, const QString &password,
+                  QByteArray *ciphertext, QString *errorMessage) {
+  if (!ciphertext) {
+    return reportError(errorMessage, QStringLiteral("内部错误：输出参数为空。"));
+  }
+  ciphertext->clear();
 
-    char *out_data=new char[encrypt_chunk_size];
-    char *data=new char[encrypt_chunk_size];
-    int fileSize=fin.size();
-    while (fileSize>0) {
-        int read_size=fin.read(data,encrypt_chunk_size);
-        AES_encrypt((const unsigned char *)out_data, (unsigned char *)out_data, &aeskey);
-        fout.write(out_data);
-        fileSize-=read_size;
-    }
+  QByteArray salt(kSaltSize, '\0');
+  QByteArray iv(kIvSize, '\0');
+  if (RAND_bytes(reinterpret_cast<unsigned char *>(salt.data()),
+                 static_cast<int>(salt.size())) != 1 ||
+      RAND_bytes(reinterpret_cast<unsigned char *>(iv.data()),
+                 static_cast<int>(iv.size())) != 1) {
+    return reportError(errorMessage,
+                       QStringLiteral("无法生成随机盐值或 IV。"));
+  }
 
+  QByteArray key;
+  if (!deriveKey(password, salt, kDefaultIterations, &key, errorMessage)) {
+    return false;
+  }
 
+  const QByteArray aad = makeAad(salt, iv, kDefaultIterations);
+  QByteArray body;
+  QByteArray tag;
+  const bool ok = gcmCrypt(plaintext, aad, key, iv, QByteArray(), true, &body,
+                           &tag, errorMessage);
 
-    fout.close();
-    fin.close();
+  OPENSSL_cleanse(key.data(), static_cast<size_t>(key.size()));
+  if (!ok) {
+    return false;
+  }
 
-    return 1;
+  QByteArray blob = aad;
+  blob.append(tag);
+  blob.append(body);
+  *ciphertext = blob;
+  return true;
+}
+
+bool AES::decrypt(const QByteArray &ciphertext, const QString &password,
+                  QByteArray *plaintext, QString *errorMessage) {
+  if (!plaintext) {
+    return reportError(errorMessage, QStringLiteral("内部错误：输出参数为空。"));
+  }
+  plaintext->clear();
+
+  if (ciphertext.size() < kHeaderSize) {
+    return reportError(errorMessage,
+                       QStringLiteral("备份文件格式无效或已损坏。"));
+  }
+  if (ciphertext.left(kMagicSize) != QByteArrayLiteral("ISHELLBK")) {
+    return reportError(errorMessage,
+                       QStringLiteral("不是有效的 ishell 备份文件。"));
+  }
+
+  const quint32 version = readUint32(ciphertext, kMagicSize);
+  if (version != static_cast<quint32>(kVersion)) {
+    return reportError(errorMessage,
+                       QStringLiteral("不支持的备份文件版本。"));
+  }
+
+  const quint32 iterations = readUint32(ciphertext, kMagicSize + 4);
+  if (iterations < kMinIterations || iterations > kMaxIterations) {
+    return reportError(errorMessage,
+                       QStringLiteral("备份文件参数无效或已损坏。"));
+  }
+
+  const QByteArray salt =
+      ciphertext.mid(kMagicSize + 8, kSaltSize);
+  const QByteArray iv =
+      ciphertext.mid(kMagicSize + 8 + kSaltSize, kIvSize);
+  const QByteArray tag =
+      ciphertext.mid(kMagicSize + 8 + kSaltSize + kIvSize, kTagSize);
+  const QByteArray aad = ciphertext.left(kAadSize);
+  const QByteArray body = ciphertext.mid(kHeaderSize);
+
+  QByteArray key;
+  if (!deriveKey(password, salt, iterations, &key, errorMessage)) {
+    return false;
+  }
+
+  QByteArray plain;
+  const bool ok = gcmCrypt(body, aad, key, iv, tag, false, &plain, nullptr,
+                           errorMessage);
+
+  OPENSSL_cleanse(key.data(), static_cast<size_t>(key.size()));
+  if (!ok) {
+    return false;
+  }
+
+  *plaintext = plain;
+  return true;
 }

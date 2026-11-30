@@ -1,48 +1,67 @@
-#ifndef SFTPDIALOG_H
+﻿#ifndef SFTPDIALOG_H
 #define SFTPDIALOG_H
 
-#include <QDialog>
-#include <QTreeWidgetItem>
-#include "sftpclient.h"
-#include <QProgressBar>
-namespace Ui {
-class SftpDialog;
-}
+#include <QHash>
+#include <QSet>
+#include <QString>
+#include <QWidget>
 
-class SftpDialog : public QDialog
-{
-    Q_OBJECT
+#include "connectinfo.h"
+#include "fileinfo.h"
 
-public:
-    explicit SftpDialog(QWidget *parent = nullptr);
-    SftpDialog(QWidget *parent = nullptr,ConnectInfo* connectInfo=nullptr);
-    ~SftpDialog();
-    ConnectInfo* connectInfo;
-    SFTPClient* sftpClient;
+class QHBoxLayout;
+class QTreeWidget;
+class QTreeWidgetItem;
+class ConnectionStatusOverlay;
+class FolderItemWidget;
+class SFTPClient;
 
-protected:
-    void closeEvent(QCloseEvent *event);
+class SftpDialog : public QWidget {
+  Q_OBJECT
 
+ public:
+  explicit SftpDialog(QWidget *parent, const ConnectInfo &connectInfo);
+  ~SftpDialog() override;
 
-private:
-    Ui::SftpDialog *ui;
-    QTreeWidget* treeView;
-    QTreeWidgetItem* rootItem;
-    QTreeWidgetItem* currentItem;
-    void initUI();
-    QString rootDir="/";
-    QProgressBar* progressBarMaster;
-    QProgressBar* progressBarChild;
+ signals:
+  // 用户从连接状态卡片选择关闭标签页。
+  void closeRequested();
 
+ protected:
+  void resizeEvent(QResizeEvent *event) override;
 
-    void treeWidgetItemRefresh(QTreeWidgetItem* item);
+ private:
+  void initUi();
+  void sftpConnect();
+  QString connectionLabel() const;
+  void resetTree();
 
-    void fileUpload(QTreeWidgetItem* item);
+  void addDirectoryItems(const QString &dirPath,
+                         const QList<FileInfo_S> &entries);
+  void clearChildren(QTreeWidgetItem *item);
+  void removeFromIndex(QTreeWidgetItem *item);
 
-    void fileDownload(QString remotePath);
+  // 把左侧目录树展开并选中到 dirPath；祖先目录尚未加载时按需异步加载。
+  void syncTreeToPath(const QString &dirPath);
+  void continueTreeSync();
+  void requestTreeChildren(const QString &dirPath);
 
-private slots:
-    void popMenu(const QPoint& p);
+  ConnectInfo connectInfo;
+  QHBoxLayout *hBoxLayout = nullptr;
+  QTreeWidget *treeView = nullptr;
+  QTreeWidgetItem *rootItem = nullptr;
+  FolderItemWidget *folderItemWidget = nullptr;
+  SFTPClient *sftpClient = nullptr;
+  ConnectionStatusOverlay *statusOverlay_ = nullptr;
+
+  QString currentPath = QStringLiteral("/");
+  QHash<QString, QTreeWidgetItem *> dirItems;
+
+  // 目录树同步状态：treeSyncPath 是还等待展开的目标；loadedTreeDirs 记录
+  // 子项已经进树的目录（空目录也算已加载）；treeLoadingDirs 记录在途请求。
+  QString treeSyncPath;
+  QSet<QString> loadedTreeDirs;
+  QSet<QString> treeLoadingDirs;
 };
 
-#endif // SFTPDIALOG_H
+#endif  // SFTPDIALOG_H

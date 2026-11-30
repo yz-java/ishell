@@ -1,0 +1,15 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=ishell
+GenericName=Remote Workbench
+GenericName[zh_CN]=远程运维工作台
+Comment=Local terminal, SSH, SFTP and VNC in one window
+Comment[zh_CN]=把本地终端、SSH、SFTP/SCP 文件管理和 VNC 远控放进同一个窗口
+Exec=ishell
+Icon=ishell
+Terminal=false
+Categories=Network;RemoteAccess;
+Keywords=ssh;sftp;scp;vnc;terminal;shell;remote;
+StartupNotify=true
+StartupWMClass=ishell

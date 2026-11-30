@@ -4,14 +4,27 @@
         <file>icons/connect.png</file>
         <file>icons/console.png</file>
         <file>icons/folder.png</file>
+        <file>icons/add.png</file>
+        <file>icons/copy.png</file>
+        <file>icons/delete.png</file>
+        <file>icons/eye.png</file>
+        <file>icons/eye-off.png</file>
         <file>icons/manager.png</file>
         <file>icons/save.png</file>
         <file>icons/server.png</file>
-        <file>icons/welcome.png</file>
         <file>icons/cancel.png</file>
         <file>icons/refresh.png</file>
         <file>icons/file.png</file>
         <file>icons/backup_recovery.png</file>
         <file>logo.png</file>
+        <file>theme.qss</file>
+        <file>icons/chevron-up.png</file>
+        <file>icons/chevron-down.png</file>
+        <file>icons/sidebar_hide.png</file>
+        <file>icons/sidebar_show.png</file>
+        <file>icons/settings.png</file>
+        <file>icons/fullscreen.png</file>
+        <file>icons/popout.png</file>
+        <file>icons/desktop.png</file>
     </qresource>
 </RCC>

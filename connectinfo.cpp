@@ -1,10 +1,29 @@
-﻿#include "connectinfo.h"
+#include "connectinfo.h"
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 ConnectInfo::ConnectInfo()
 {
 
+}
+
+void ConnectInfo::normalizeSerialSettings(){
+    serialPortName = serialPortName.trimmed();
+    if(serialBaudRate <= 0){
+        serialBaudRate = 115200;
+    }
+    if(serialDataBits < 5 || serialDataBits > 8){
+        serialDataBits = 8;
+    }
+    if(serialParity < 0 || serialParity > 4){
+        serialParity = 0;
+    }
+    if(serialStopBits < 0 || serialStopBits > 2){
+        serialStopBits = 0;
+    }
+    if(serialFlowControl < 0 || serialFlowControl > 2){
+        serialFlowControl = 0;
+    }
 }
 
 ConnectInfo ConnectInfo::jsonStrToConnectInfo(QString jsonStr){
@@ -41,7 +60,7 @@ ConnectInfo ConnectInfo::jsonObjToConnectInfo(QJsonObject obj){
     QString passPhrase = obj.take("passPhrase").toString();
     info.passPhrase=passPhrase;
     int port = obj.take("port").toInt();
-    info.port=port;
+    info.port=port==0?22:port;
     int parentId = obj.take("parentId").toInt();
     info.parentId=parentId;
 
@@ -50,6 +69,21 @@ ConnectInfo ConnectInfo::jsonObjToConnectInfo(QJsonObject obj){
     int vncPort = obj.take("vncPort").toInt();
     info.vncUserName=vncUserName;
     info.vncPassword=vncPassword;
-    info.vncPort=vncPort;
+    info.vncPort=vncPort==0?5900:vncPort;
+
+    QString rdpUserName = obj.take("rdpUserName").toString();
+    QString rdpPassword = obj.take("rdpPassword").toString();
+    int rdpPort = obj.take("rdpPort").toInt();
+    info.rdpUserName=rdpUserName;
+    info.rdpPassword=rdpPassword;
+    info.rdpPort=rdpPort==0?3389:rdpPort;
+
+    info.serialPortName=obj.take("serialPortName").toString();
+    info.serialBaudRate=obj.take("serialBaudRate").toInt();
+    info.serialDataBits=obj.take("serialDataBits").toInt();
+    info.serialParity=obj.take("serialParity").toInt();
+    info.serialStopBits=obj.take("serialStopBits").toInt();
+    info.serialFlowControl=obj.take("serialFlowControl").toInt();
+    info.normalizeSerialSettings();
     return info;
 }
